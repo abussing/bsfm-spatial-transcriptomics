@@ -73,15 +73,17 @@ def validate_mesh(data):
     return barycentric_triplets(a[:, idx])
 
 
-def mesh_identity(data, *, section, mesh_sha256):
+def mesh_identity(data, *, section, mesh_sha256, coordinate_system='october26_glial_min_max_span'):
     """Declaration to compare against independent bundle identities, not file I/O."""
     validate_mesh(data)
+    if coordinate_system not in ('october26_glial_min_max_span', 'supplied_normalized'):
+        raise ValueError('Explicit normalized mesh coordinate chart required')
     if (not isinstance(section, str) or not section or not isinstance(mesh_sha256, str)
             or len(mesh_sha256) != 64 or any(c not in '0123456789abcdef' for c in mesh_sha256)):
         raise ValueError('Section and mesh artifact SHA-256 required')
     return dict(schema='bsfm.sampler-warp-input.v1', section=section,
-                mesh_sha256=mesh_sha256, coordinate_system='october26_glial_min_max_span',
-                axis_order=['center_y', 'center_x'], units='normalized', index_base=0,
+                mesh_sha256=mesh_sha256, coordinate_system=coordinate_system,
+                axis_order=(['x1', 'x2'] if coordinate_system == 'supplied_normalized' else ['center_y', 'center_x']), units='normalized', index_base=0,
                 law='full_spectrum_raw_Q', arrays={k: logical_hash(data[k]) for k in KEYS})
 
 
@@ -110,7 +112,7 @@ class WarpGeometry:
     def authenticate(cls, data, expected):
         copied = {k: np.array(v, copy=True, order='K') for k, v in data.items()}
         try:
-            actual = mesh_identity(copied, section=expected['section'], mesh_sha256=expected['mesh_sha256'])
+            actual = mesh_identity(copied, section=expected['section'], mesh_sha256=expected['mesh_sha256'], coordinate_system=expected['coordinate_system'])
         except (KeyError, TypeError) as exc:
             raise ValueError('Malformed expected warp identity') from exc
         if actual != expected:
@@ -128,7 +130,7 @@ class WarpGeometry:
 
     def validate(self):
         expected = json.loads(self.identity_json)
-        if mesh_identity(self.arrays, section=expected['section'], mesh_sha256=expected['mesh_sha256']) != expected:
+        if mesh_identity(self.arrays, section=expected['section'], mesh_sha256=expected['mesh_sha256'], coordinate_system=expected['coordinate_system']) != expected:
             raise ValueError('Warp input mutated')
         if _spectral_identity(self.spectral) != self.spectral_identity:
             raise ValueError('Spectral chart mutated')

@@ -41,7 +41,7 @@ def geometry_from_genesis(data, expected, path, *, migration_audit=None):
 
 def restore_geometry(data, expected, saved, expected_spectral_identity, *, migration_audit=None):
     arrays={k:np.array(v,copy=True,order='K') for k,v in data.items()}
-    actual=mesh_identity(arrays,section=expected['section'],mesh_sha256=expected['mesh_sha256'])
+    actual=mesh_identity(arrays,section=expected['section'],mesh_sha256=expected['mesh_sha256'],coordinate_system=expected['coordinate_system'])
     if actual!=expected:raise ValueError('Restored geometry input identity mismatch')
     chart=copy.deepcopy(dict(saved))
     signature=json.dumps({k:logical_hash(v) if isinstance(v,np.ndarray) else v

@@ -183,3 +183,43 @@ signal estimand, posterior-mean recovery, pointwise interval summaries and
 probe uncertainty. Dense-oracle tests cover these primitives. Study adapters must
 still authenticate each retained draw, preserve chain/segment identities and
 freeze scoring banks before using them to compare the factorial arms.
+
+## Imported simulation inputs
+
+`run_inputs.load_inputs` also accepts an explicit external dataset recipe with
+schema `bsfm.imported-benchmark-inputs.v1`, sample name, quadrature order and
+`coordinate_system: supplied_normalized`. This chart preserves supplied
+normalized `x1,x2` arrays; it does not claim they were produced by the real-data
+October-26 transform. The input and mesh declarations must agree. Legacy chart
+identities and numerical defaults remain unchanged.
+
+The runtime file closure is `prepared`, `mesh`, `gpinit`, `rule`, `registration`.
+All files are pinned by size and SHA-256. The external registration has schema
+`bsfm.imported-benchmark-registration.v1` and status
+`authenticated_import_not_regenerated`. It binds the dataset recipe, ordered
+factor IDs, every artifact hash, full input/geometry identities and seed array
+hashes. It records upstream artifact identities and an independent import audit.
+This is a separate historical import, not a fabricated current GPINIT certificate.
+
+Prepared NPZ contains exactly the ordinary `ModelInput` arrays. Mesh NPZ contains
+the ordinary `WarpGeometry` arrays, including original FEM terms, full projector
+and active support. GPINIT NPZ contains only `Lam_seed` and `eta_seed`. The explicit
+seed role `loading_eta_only_current_initializer` means the current initializer
+performs its existing sigma2 draw, PX refresh, zeta initialization and centered
+identity-warp initialization. Historical ranges, warmup settings and tuning are
+not imported. The deep target's current fixed paint range and warp/scalar priors
+are unchanged. Flat still requires its explicit learned-range prior in the run
+recipe. Choosing a quadrature rule is separate from choosing that prior.
+
+Offline recovery must authenticate cell/gene order, response transformation,
+mesh/coordinate consistency and the seed's provenance. Preserve original truth
+and its feature rule separately for scoring; truth need not enter the runtime
+input closure. Do not execute old sampler modules or load an unrestricted pickle
+at runtime. Only normalized coordinates with an explicitly declared provenance
+are admissible; this interface does not normalize arbitrary source coordinates.
+
+`test_benchmark_inputs` checks file/registration mismatch rejection, seed and
+factor-order binding, coordinate/feature choice mismatch, exact numerical parity
+with the legacy chart on identical arrays and restoration of the supplied chart.
+An imported benchmark's real initialization check is still only an input and
+numerical-startup check, not evidence of exploration, recovery or GPU throughput.

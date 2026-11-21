@@ -384,3 +384,10 @@ Remaining limitations must not be hidden by generic interfaces:
 These are implementation/validation gaps, not a queue of analysis sessions. Keep
 live job status, selected example genes, timing anecdotes and experiment results
 in external run records.
+
+
+Imported simulation benchmarks use the separately authenticated
+[benchmark input path](sampler/EXPERIMENT_SESSIONS.md#imported-simulation-inputs).
+It retains saved loading/factor seeds without claiming a new GPINIT fit, preserves
+supplied normalized geometry, and pins the fitted feature rule separately from
+simulation truth. It does not supply scientific warmup or recovery defaults.

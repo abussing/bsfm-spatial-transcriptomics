@@ -91,6 +91,9 @@ def authenticate_files(files):
 
 def load_inputs(files,factor_ids,*,genesis_path=None,dataset_recipe=None,migration_geometry_audit=None):
     """Caller supplies expected file hashes from accepted registration; paths relocatable."""
+    if dataset_recipe is not None and dataset_recipe.get('schema')=='bsfm.imported-benchmark-inputs.v1':
+        from .benchmark_inputs import load_benchmark_inputs
+        return load_benchmark_inputs(files,factor_ids,dataset_recipe,genesis_path=genesis_path,migration_geometry_audit=migration_geometry_audit)
     if dataset_recipe is not None:
         return _load_dataset_inputs(files,factor_ids,dataset_recipe,genesis_path,migration_geometry_audit)
     required={'registration','prepared','contract','mesh','gpinit','certificate','response_manifest','response_validation'}

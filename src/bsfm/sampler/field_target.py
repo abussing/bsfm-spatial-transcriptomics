@@ -72,7 +72,7 @@ class DirectWTarget:
     def _validate_identities(self):
         self.inputs.validate();self.geometry.validate();self.rule.validate()
         a=json.loads(self.inputs.identity_json);b=json.loads(self.geometry.identity_json)
-        if (a['section']!=b['section'] or a['coordinate_system']!='october26_glial_min_max_span'
+        if (a['section']!=b['section'] or a['coordinate_system'] not in ('october26_glial_min_max_span','supplied_normalized')
                 or a['coordinate_system']!=b['coordinate_system'] or a['axis_order']!=b['axis_order']):
             raise ValueError('Section/coordinate chart mismatch; no implicit normalization')
         for left,right in [('slocs','locations'),('cell_names','cell_ids'),('source_row_indices','source_rows')]:

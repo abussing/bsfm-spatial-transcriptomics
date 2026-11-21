@@ -200,13 +200,13 @@ def input_identity(data, *, section, response_sha256, coordinate_system):
     """
     validate_input(data)
     if (not isinstance(section, str) or not section
-            or coordinate_system not in ('source_native', 'october26_glial_min_max_span')
+            or coordinate_system not in ('source_native', 'october26_glial_min_max_span', 'supplied_normalized')
             or not isinstance(response_sha256, str)
             or not re.fullmatch('[a-f0-9]{64}', response_sha256)):
         raise ValueError('section, coordinate system and response artifact SHA-256 required')
     return dict(schema='bsfm.sampler-input.v1', section=section,
                 response='final_centered_Y', response_sha256=response_sha256,
-                coordinate_system=coordinate_system, axis_order=['center_y', 'center_x'],
+                coordinate_system=coordinate_system, axis_order=(['x1', 'x2'] if coordinate_system == 'supplied_normalized' else ['center_y', 'center_x']),
                 units='source_native' if coordinate_system == 'source_native' else 'normalized',
                 arrays={k: logical_hash(data[k]) for k in INPUT_KEYS})
 
