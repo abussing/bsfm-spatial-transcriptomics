@@ -297,3 +297,38 @@ factor-order binding, coordinate/feature choice mismatch, exact numerical parity
 with the legacy chart on identical arrays and restoration of the supplied chart.
 An imported benchmark's real initialization check is still only an input and
 numerical-startup check, not evidence of exploration, recovery or GPU throughput.
+
+
+## Bounded single-slot scheduler dispatch
+
+`panel_dispatch.py` separates a stdlib-only submission controller from the GPU
+worker. An external `bsfm.panel-dispatch.v1` plan pins both clean checkouts, input
+manifests, the ordered task list, scheduler resources, total one-hour allocation
+budget, per-task cap, storage ceiling and polling interval (at least 60 seconds).
+The controller submits only after its previous job has reached a terminal state;
+it never queues a second job in its slot. It can adopt a previously submitted job.
+Numerical work runs only inside the compute allocation using the original pinned
+sampler; controller changes do not change any task identity or checkpoint.
+
+The budget conservatively reserves a whole allocation before calling sbatch,
+regardless of early completion. Submission intent is persisted before the call.
+An ambiguous response, interrupted submission, or rejection requires review, not
+a blind retry. A process lock prevents two controllers publishing the same queue.
+`STOP` prevents new submissions without cancelling the active scientific job.
+The persistent state and receipts record job IDs, allocation reservations, task
+status and checkpoint sequence advances. A task with a review flag is skipped;
+two infrastructure/no-progress errors stop the controller. A missing receipt is
+an error, not permission to restart warmup.
+
+This is infrastructure for bounded diagnostic work, not evidence of convergence
+or permission to exceed a site's queue-use policy. The recipe must select a
+permitted queue. Login-side operation only polls accounting and submits jobs;
+it does not import numerical libraries or evaluate the sampler. If a site kills
+the controller, its state is resumable, but no further jobs are submitted until
+it is restarted. The configured lifetime/budget is not a guaranteed completion
+time and excludes queue waits.
+
+`test_panel_dispatch` tests clean-yield/completion/review/no-progress decisions,
+budget and task caps, persist-before-submit ordering, ambiguous/rejected
+submission handling, adopted-job accounting, and a mocked two-job dispatch cycle.
+A live GPU handoff remains separate evidence.
