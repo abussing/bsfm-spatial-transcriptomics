@@ -1,7 +1,8 @@
 # Indexed, restartable diagnostic sessions
 
-Status: persistence and incremental warmup infrastructure, not an admitted
-scientific experiment launcher. Existing production entry points are unchanged.
+Status: diagnostic session backend and method adapters with bounded CPU replay
+evidence. Delta scheduler interruption validation is separate. Existing production
+entry points are unchanged; the full statistical study is not yet admitted.
 
 ## Contract
 
@@ -39,8 +40,8 @@ panel/
     attempts/...                # unpublished writes; never resumed
 ```
 
-Progress identifies phase, recovery epoch, global sweep, factor and adaptation
-step. A scientific backend must also encode within-sweep block/subcycle position,
+Progress identifies phase, recovery epoch, global sweep, factor, adaptation
+step and optional conjugate block/subcycle. A scientific backend must also encode within-sweep block/subcycle position,
 factor permutation, every RNG, tuning and adaptation accumulators, and metrics
 already emitted. Task IDs bind configuration and chain; scheduler job IDs never
 choose seeds. Raw data and geometry should be shared immutable inputs, not copied
@@ -83,12 +84,48 @@ accumulators and current position. It binds context/target/chart identity, total
 window length and completed steps. Caller bindings must authenticate the actual
 conditioning arrays, source version, method and root key. All arrays are hashed.
 
-Incremental runners currently exist for the canonical split deep kernel and
-original/variance-coordinate flat kernels. The original-coordinate boundary
-wrapper preserves the internal coordinate adaptation state. The diagnostic
-nugget-slice adapter explicitly does not expose inherited joint-NUTS warmup as
-slice warmup. Its resumable adapter remains to be implemented. Additional deep
-method/transport combinations require their own validated implementations.
+Incremental runners cover original and variance-coordinate flat NUTS and the
+flat nugget-slice split. Diagnostic deep adapters combine original/variance/slice
+field updates with an optional fixed reference warp map. The separate physical-W
+hyperparameter conditional is retained. Slice holds log spatial variance fixed
+while updating log nugget variance; it does not slice zeta at fixed alpha.
+
+`panel_methods` composes the existing exact variance and reference-warp charts,
+including their density Jacobians. These are diagnostic candidates, not promotions
+to production defaults. The deep slice excludes index 1 from field NUTS, then
+uses the existing field/hyper update. Its stepping-out/shrinkage controls are
+width 1, max steps 16 and max shrink 256, matching the existing flat diagnostic.
+An exhausted slice limit is an explicit error, never a silently accepted sample.
+
+`gibbs_progress` uses the existing conjugate/PX/factor kernels in their original
+order, with boundaries after each loading, joint-eta, noise, shrinkage, PX or
+complete factor-plus-eta update. Subcycles are explicitly 1, 3 or 9. `session_state`
+preserves full Gaussian state, original-coordinate positions, both step sizes,
+internal-coordinate masses, all RNGs, program counters and pending warmup bytes.
+No factor update is checkpointed between a collapsed transition and its eta draw.
+
+`panel_backend` executes an explicit warmup/settling/evaluation program. It keeps
+warmup endpoints and refreshes eta between factors, matching canonical startup.
+Initial warmup keys come from initialization; later warmups split the saved master
+key once. Warmup and settling never emit retained draws. Completed evaluation
+boundaries contain the full posterior state and have `retained=true` in their
+metric record; previous draws are not copied into future state payloads.
+
+`panel_run` runs one task from a frozen manifest with a pinned `identity.input_recipe`
+(path, bytes, SHA-256). The recipe uses the ordinary authenticated input format;
+its digest is `inputs_sha256` and its GPU runtime recipe digest is
+`environment_sha256`. Source, packages, ordered inputs and method are authenticated.
+It requires a GPU and fails instead of silently falling back to CPU.
+
+```
+python -m bsfm.sampler.panel_run /project/panel configuration-chain --seconds 3300 --reserve-seconds 180
+```
+
+The driver currently has no automatic scientific rewarm policy. Implement and
+freeze a matched per-factor recovery rule before using it for the factorial
+performance study. A diagnostic restart test does not require inventing that rule.
+The generic controller's unhandled-error marker must not be removed to continue
+a scientific chain without an explicit, recorded recovery decision.
 
 ## Evidence and remaining admission checks
 
@@ -108,8 +145,8 @@ compiler choices. They do not validate posterior exploration or the entire Gibbs
 backend. Before launching a panel:
 
 1. Freeze every method, warmup/recovery budget, chain seed and scoring definition.
-2. Complete each scientific adapter and test interrupted/resumed actual Gibbs
-   state, including mid-warmup and mid-sweep boundaries and metrics uniqueness.
+2. Authenticate study-specific inputs and scoring. Exercise matched recovery
+   epochs and evaluation-segment handling, in addition to restart correctness.
 3. Test a real scheduler termination/resubmission on the chosen Delta GPU and
    project filesystem. Include first-compilation overhead and cache identity.
 4. Use the same hardware/environment policy across comparable arms; record any
@@ -118,3 +155,13 @@ backend. Before launching a panel:
 
 A per-analysis catalogue with unresolved fields is a planning aid, not an executable
 manifest. Completion of infrastructure alone does not authorize scientific jobs.
+
+Additional CPU tests: `test_gibbs_progress` compares every serialized update and
+all RNGs with the independent canonical sweep for 1, 3 and 9 subcycles.
+`test_panel_backend` compares uninterrupted and repeatedly resumed full programs
+for all three flat methods and exercises the combined deep slice/reference
+program through every serialized boundary. `test_panel_methods` checks all six deep chart
+combinations against the original density with an independently differentiated
+Jacobian, verifies deep slice restart and the physical-W invariant, and reproduces
+the existing flat slice tuning. These small fixtures establish mechanics, not
+mixing or covariance recovery on S6.

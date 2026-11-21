@@ -79,16 +79,21 @@ def initialize_panel(root, spec):
     return root
 
 
-def progress(phase, *, epoch=0, sweep=0, factor=None, adaptation_step=0):
+def progress(phase, *, epoch=0, sweep=0, factor=None, adaptation_step=0, block=None, subcycle=None):
     value=dict(phase=phase,epoch=epoch,sweep=sweep,factor=factor,
                adaptation_step=adaptation_step)
+    if block is not None:value["block"]=block
+    if subcycle is not None:value["subcycle"]=subcycle
     validate_progress(value)
     return value
 
 
 def validate_progress(value):
-    if set(value) != {"phase","epoch","sweep","factor","adaptation_step"}:
+    required={"phase","epoch","sweep","factor","adaptation_step"}
+    if not required<=set(value) or set(value)-required-{"block","subcycle"}:
         raise ValueError("Incomplete progress cursor")
+    if "block" in value:name(value["block"])
+    if "subcycle" in value and (type(value["subcycle"]) is not int or value["subcycle"]<0):raise ValueError("Invalid subcycle")
     if value["phase"] not in _PHASES: raise ValueError("Unknown phase")
     for k in ("epoch","sweep","adaptation_step"):
         if type(value[k]) is not int or value[k]<0: raise ValueError("Invalid cursor")

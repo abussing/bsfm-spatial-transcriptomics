@@ -25,8 +25,9 @@ def gpu_acceptance_roundoff(ac):
     return jnp.where(mask,1.,ac)
 
 
-def build_split(ld, maps, dimension, target=.9, depth=10):
-    field = jnp.concatenate((jnp.arange(2),jnp.arange(4,dimension)))
+def build_split(ld, maps, dimension, target=.9, depth=10, *, slice_nugget=False):
+    # Diagnostic variance-coordinate slice: nugget index 1 is updated outside NUTS.
+    field = jnp.concatenate((jnp.arange(1 if slice_nugget else 2),jnp.arange(4,dimension)))
     hyper = jnp.array([2,3])
     indices = (field,hyper)
     kernel = blackjax.nuts.build_kernel()

@@ -17,6 +17,7 @@ class WindowProgress:
     def __init__(self,initial,step,final,validate_history=None):
         self.initial=initial;self.final=final
         self.validate_history=validate_history
+        self.step=jax.jit(step)
         self._scan=jax.jit(lambda carry,keys,stages,context:jax.lax.scan(
             lambda c,item:step(c,item,context),carry,(keys,stages)))
 
