@@ -109,8 +109,9 @@ No factor update is checkpointed between a collapsed transition and its eta draw
 warmup endpoints and refreshes eta between factors, matching canonical startup.
 Initial warmup keys come from initialization; later warmups split the saved master
 key once. Warmup and settling never emit retained draws. Completed evaluation
-boundaries contain the full posterior state and have `retained=true` in their
-metric record; previous draws are not copied into future state payloads.
+boundaries contain the full sampler state and have `retained=true` in their
+metric record; this means preserved for assessment, not certified posterior draws.
+Previous draws are not copied into future state payloads.
 
 `panel_run` runs one task from a frozen manifest with a pinned `identity.input_recipe`
 (path, bytes, SHA-256). The recipe uses the ordinary authenticated input format;
@@ -122,11 +123,81 @@ It requires a GPU and fails instead of silently falling back to CPU.
 python -m bsfm.sampler.panel_run /project/panel configuration-chain --seconds 3300 --reserve-seconds 180
 ```
 
-The driver currently has no automatic scientific rewarm policy. Implement and
-freeze a matched per-factor recovery rule before using it for the factorial
-performance study. A diagnostic restart test does not require inventing that rule.
-The generic controller's unhandled-error marker must not be removed to continue
-a scientific chain without an explicit, recorded recovery decision.
+An optional explicit `recovery={"window": <sweeps>, "warmup_steps": <transitions>}`
+uses `panel_recovery` and the existing `run_health.review_windows` guard. Without
+that recipe field, no automatic rewarming occurs. Study budgets belong in the
+external manifest. The generic controller's unhandled-error marker must not be
+removed to continue a scientific chain without an explicit recovery decision.
+
+### Matched per-factor recovery
+
+Only complete Gibbs sweeps enter the health monitor. Require the **same factor
+and block** to have mean NUTS acceptance statistic below 0.6 in both consecutive
+windows, or divergence fraction above 0.05 in both. The acceptance statistic is
+not the literal fraction of transitions that change position. Flat monitors its
+single NUTS block; deep monitors field and hyper blocks separately. The existing
+1,023-step depth-limit indicator remains an efficiency warning, not a trigger.
+All methods currently use maximum doubling depth 10. Individual divergences and
+near-stuck transitions remain in diagnostics even when no recovery is triggered.
+These thresholds are operational heuristics, not convergence certificates.
+
+After the complete sweep, queue only flagged factors in factor-ID order. For
+each, rerun its entire existing adaptation kernel and mandatory eta refresh,
+starting from the saved current endpoint. A deep factor rewarms both field and
+hyper blocks even if only one triggered; no new block-specific adaptation kernel
+is introduced here. Unflagged factors keep their tuning. A queued batch splits
+the saved master RNG once, preserves per-factor warmup keys, and checkpoints all
+adaptation accumulators. Restarting midway cannot trigger a second rewarm or
+repeat completed updates. Every complete recovery increments that factor's
+counter. Per-block trigger counts and global tuning epochs are separate.
+
+Clear health windows after tuning changes so one assessment never spans two
+tunings. A final scheduled adaptation at the next phase boundary supplies the
+retune instead of a redundant recovery. At the last evaluation sweep, report
+remaining failures without spending a recovery budget on a run already finished.
+The endpoint is **budget-complete**, not automatically healthy or converged.
+
+There is no three-rewarms-total limit, nor a three-rewarms-per-factor limit.
+The immutable settling/evaluation sweep budgets never reset or grow on recovery;
+each new trigger needs two fresh windows. Thus a finite program has a finite
+number of recoveries. Numerical exceptions, nonfinite results, failed conditional
+solves, broken identities and slice exhaustion still fail closed and preserve the
+last committed state; they are not disguised as ordinary low acceptance.
+
+### Interpretation and accounting
+
+Every evaluation sweep stays indexed, including bad ones. Recovery never rolls
+back the chain or erases poor periods. Logs retain warmup histories, final tuning,
+trigger windows, per-factor counters, epoch, global sweep and per-unit wall time.
+The transaction/session layer separately records persistence and allocation costs.
+Warmup and recovery do not count as evaluation sweeps. Report covariance recovery
+versus total compute including startup, recovery, failed attempts and persistence.
+
+The adaptive evaluation trace is explicitly tagged
+`adaptive_diagnostic_not_certified_posterior`. Merely excluding the warmup steps
+does not establish that unrestricted state-triggered readaptation is an ergodic
+sampler. Do not concatenate adaptation epochs and label the result stationary ESS,
+MCSE, R-hat or calibrated coverage. Within-epoch diagnostics are descriptive and
+may be too short. A posterior-quality assessment needs a separately specified,
+fixed-length, frozen-tuning continuation with multiple chains; its endpoint and
+selection rule must be fixed in advance, not chosen for a clean-looking interval.
+Preserve failed chains in the comparison. Good integration is not convergence.
+
+### Meaning of adaptation lengths
+
+Use the installed, pinned BlackJAX `build_schedule`, without hand-editing windows.
+For BlackJAX 1.3, a 100-transition window has step-size-only stages 1-15 and 91-100,
+with covariance learning at 16-90. A 300-transition window has step-size-only
+stages 1-75 and 251-300, with covariance windows 76-100, 101-150 and 151-250.
+Step size also adapts during covariance learning. The last stage adjusts step
+size to the final learned mass; it is not an extra Gibbs settling period. Chunking
+or changing allocations does not restart these stages. Both flat and deep use
+existing target acceptance 0.9. Method-specific initial step sizes are unchanged.
+
+Choosing a longer final window provides more covariance observations and a longer
+final step-size adjustment; it does not guarantee that later Gibbs conditionals
+have the same geometry. Warmup order is the experimental lever, while lengths,
+health rules and recovery lengths must be common across paired configurations.
 
 ## Evidence and remaining admission checks
 
