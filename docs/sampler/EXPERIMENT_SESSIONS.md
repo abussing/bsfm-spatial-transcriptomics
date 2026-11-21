@@ -1,7 +1,8 @@
 # Indexed, restartable diagnostic sessions
 
 Status: diagnostic session backend and method adapters with bounded CPU replay
-evidence. Delta scheduler interruption validation is separate. Existing production
+evidence. A tiny flat variance-coordinate program also passed actual Delta
+allocation cancellation and cross-node restart validation. Existing production
 entry points are unchanged; the full statistical study is not yet admitted.
 
 ## Contract
@@ -139,6 +140,15 @@ compares to the independent old warmup implementation on a synthetic split targe
 and a small actual BSFM flat conditional in both coordinates. The old scan closes
 over context while the new scan accepts context arguments; floating-point compiler
 rounding can differ, so that separate comparison uses numerical tolerance.
+
+A bounded Delta GPU check ran an uninterrupted tiny flat variance-coordinate
+program, then cancelled a second allocation after warmup step 10 was committed
+and before the next chunk was published. A new allocation on another A100 node
+resumed that checkpoint and reproduced every final saved state/RNG array exactly,
+with each retained sweep present once. Source, fixture and launch identities and
+scheduler accounting are preserved in its external frozen validation report.
+This checks the restart machinery on that program; it is not an S6 recovery result
+or a GPU performance certification of every deep candidate.
 
 These tests do not establish bitwise equality across GPU types, JAX versions or
 compiler choices. They do not validate posterior exploration or the entire Gibbs
