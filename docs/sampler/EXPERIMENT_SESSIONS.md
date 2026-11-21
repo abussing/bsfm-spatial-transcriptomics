@@ -175,3 +175,11 @@ combinations against the original density with an independently differentiated
 Jacobian, verifies deep slice restart and the physical-W invariant, and reproduces
 the existing flat slice tuning. These small fixtures establish mechanics, not
 mixing or covariance recovery on S6.
+
+## Covariance scoring primitives
+
+[Conditional covariance scoring](COVARIANCE_SCORING.md) defines the centered
+signal estimand, posterior-mean recovery, pointwise interval summaries and
+probe uncertainty. Dense-oracle tests cover these primitives. Study adapters must
+still authenticate each retained draw, preserve chain/segment identities and
+freeze scoring banks before using them to compare the factorial arms.
