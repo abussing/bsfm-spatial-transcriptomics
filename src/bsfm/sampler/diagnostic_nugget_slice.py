@@ -15,6 +15,9 @@ class DiagnosticNuggetSlice(FlatTransition):
     """Not registered as a production policy; tuning's middle mass is unused."""
     def __init__(self,target,*,depth=8,width=1.,max_steps=16,max_shrink=256):
         super().__init__(target)
+        # The inherited joint-NUTS warmup is not this slice/NUTS method.
+        # Do not expose it as an incremental slice adapter.
+        self._runner.pop("progress", None)
         self.controls=dict(width=width,max_steps=max_steps,max_shrink=max_shrink)
         self.original_ld=make_logdensity(target._kernels)
         ld=make_logdensity(dict(value_grad=wrap_value_grad(target._kernels["value_grad"])))

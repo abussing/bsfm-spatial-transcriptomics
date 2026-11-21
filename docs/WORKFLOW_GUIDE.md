@@ -37,6 +37,11 @@ supported builder. Keep unresolved choices explicit rather than promoting them
 from old logs. [Historical evidence](recovery/README.md) is available when auditing
 lineage; it is not required reading to start a new dataset.
 
+For diagnostic panels spread over short allocations, see
+[indexed experiment sessions](sampler/EXPERIMENT_SESSIONS.md). This is tested
+checkpoint infrastructure with explicit remaining scientific-adapter and GPU
+admission checks; it does not replace the production launcher.
+
 ## Runtime contract
 
 `RunController` initializes and tunes; `ReadaptationController` starts from an

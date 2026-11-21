@@ -180,4 +180,20 @@ class FlatTransition(SplitTransition):
                 dict(step_size=step_size, hyper_step_size=1.,
                      inverse_mass_matrix=jnp.ones(dimension).at[:sampled].set(mass))), history
 
-        self._runner = dict(transition=jax.jit(transition), adapt=adaptation)
+        from .window_progress import WindowProgress
+        ai,au,af=base(True,.9)
+        def progress_initial(p):return p,ai(p[:sampled],.01)
+        def progress_step(carry,item,context):
+            p,ads=carry;key,stage=item;u,ct,penalty=context
+            mass=jnp.ones(dimension).at[:sampled].set(ads.inverse_mass_matrix)
+            state,info=one(key,p,u,ct,penalty,ads.step_size,mass)
+            new=au(ads,stage,state.position[:sampled],info.acceptance_rate)
+            return (state.position,new),History(state,info,
+                AdaptView(new.step_size,jnp.ones(dimension).at[:sampled].set(new.inverse_mass_matrix)))
+        def progress_final(carry,context):
+            p,ads=carry;u,ct,penalty=context;step_size,mass=af(ads)
+            return (blackjax.nuts.init(p,lambda q:ld(q,u,ct,penalty)),
+                    dict(step_size=step_size,hyper_step_size=1.,
+                         inverse_mass_matrix=jnp.ones(dimension).at[:sampled].set(mass)))
+        self._runner = dict(transition=jax.jit(transition), adapt=adaptation,
+                            progress=WindowProgress(progress_initial,progress_step,progress_final))

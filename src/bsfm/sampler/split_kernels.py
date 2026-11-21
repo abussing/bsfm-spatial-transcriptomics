@@ -96,7 +96,28 @@ def build_split(ld, maps, dimension, target=.9, depth=10):
         assert float(jnp.max(hist.info.hyper_W_relative_error))<2e-8
         state=blackjax.nuts.init(p,lambda q:ld(q,u,ct,penalty))
         return (state,tuned),hist
+    # Bounded chunks expose the same update equations for durable diagnostics.
+    # The existing monolithic adapt above remains the independent replay control.
+    from .window_progress import WindowProgress
+    ai,au,af=base(True,target)
+    def progress_initial(p):
+        return p,tuple(ai(p[idx],.01) for idx in indices)
+    def progress_step(carry,item,context):
+        p,ads=carry;key,stage=item;u,ct,penalty=context
+        state,info,pf=one(key,p,u,ct,penalty,ads[0].step_size,ads[1].step_size,pack_mass(ads))
+        new=(au(ads[0],stage,pf[field],info.block_acceptance[0]),
+             au(ads[1],stage,state.position[hyper],info.block_acceptance[1]))
+        return (state.position,new),History(state,info,AdaptView(new[0].step_size,pack_mass(new)))
+    def progress_final(carry,context):
+        p,ads=carry;u,ct,penalty=context;f,h=af(ads[0]),af(ads[1])
+        mass=jnp.ones(dimension).at[field].set(f[1]).at[hyper].set(h[1])
+        return (blackjax.nuts.init(p,lambda q:ld(q,u,ct,penalty)),
+                dict(step_size=f[0],hyper_step_size=h[0],inverse_mass_matrix=mass))
+    def validate_progress_history(history):
+        if not float(np.max(np.asarray(history.info.hyper_W_relative_error)))<2e-8:
+            raise RuntimeError("Physical warp changed during hyperparameter rewhitening")
     return dict(transition=jax.jit(transition),adapt=adapt,
+                progress=WindowProgress(progress_initial,progress_step,progress_final,validate_progress_history),
                 audit_transition=jax.jit(one))
 
 

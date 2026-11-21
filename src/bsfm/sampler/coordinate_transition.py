@@ -37,7 +37,20 @@ def _original_boundaries(runner, target, encode, decode):
         endpoint = jax.tree.map(lambda x: x[-1], states)
         return (endpoint, tuning), history
 
-    return dict(transition=transition, adapt=adapt)
+    result=dict(transition=transition, adapt=adapt)
+    if 'progress' in runner:
+        from types import SimpleNamespace
+        inner=runner['progress']
+        def progress_advance(key,carry,context,**kwargs):
+            carry,history=inner.advance(key,carry,context,**kwargs)
+            states=convert_history(history.state.position,*context)
+            return carry,history._replace(state=states)
+        def progress_final(carry,context):
+            state,tuning=inner.final(carry,context)
+            return original_state(state.position,*context),tuning
+        result['progress']=SimpleNamespace(initial=lambda p:inner.initial(encode(p)),
+            advance=progress_advance,final=progress_final)
+    return result
 
 
 class _PolicyAudit:
