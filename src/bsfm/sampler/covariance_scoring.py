@@ -166,17 +166,23 @@ def probe_recovery(truth_actions, mean_actions):
         raise ValueError('Matching finite action banks with at least two probes required')
     tt = np.sum(t*t, axis=(0,1)); aa = np.sum(a*a, axis=(0,1))
     ta = np.sum(t*a, axis=(0,1)); ee = np.sum((a-t)**2, axis=(0,1))
-    if np.min(tt) <= 0 or np.min(aa) <= 0:
+    if np.sum(tt) <= 0 or np.sum(aa) <= 0:
         raise ValueError('Degenerate covariance/probe bank; relative scores undefined')
     def scores(v):
         st, sa, cross, err = v
         return np.array([np.sqrt(err/st), cross**2/(st*sa)])
     table = np.stack((tt, aa, ta, ee))
     mean = table.mean(axis=1); point = scores(mean)
-    jack = np.array([scores((table.sum(axis=1)-v)/(len(tt)-1)) for v in table.T])
-    se = np.sqrt((len(tt)-1)/len(tt) * np.sum((jack-jack.mean(axis=0))**2,axis=0))
+    leave = np.array([(table.sum(axis=1)-v)/(len(tt)-1) for v in table.T])
+    valid_jack = bool(np.all(leave[:, :2] > 0))
+    if valid_jack:
+        jack = np.array([scores(v) for v in leave])
+        se = np.sqrt((len(tt)-1)/len(tt) * np.sum((jack-jack.mean(axis=0))**2,axis=0))
+    else:se = [None, None]
     return dict(relative_frobenius=float(point[0]), rb_pc_cov=float(point[1]),
-                probe_jackknife_se=dict(relative_frobenius=float(se[0]), rb_pc_cov=float(se[1])),
+                probe_jackknife_se=dict(relative_frobenius=None if se[0] is None else float(se[0]),
+                                        rb_pc_cov=None if se[1] is None else float(se[1])),
+                probe_jackknife_status='computed' if valid_jack else 'undefined_degenerate_leave_one_out',
                 probe_count=len(tt), truth_norm_squared_estimate=float(mean[0]),
                 mean_norm_squared_estimate=float(mean[1]),
                 inner_product_estimate=float(mean[2]))

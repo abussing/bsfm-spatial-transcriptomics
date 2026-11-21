@@ -3,6 +3,22 @@ import argparse,json,os
 from pathlib import Path
 
 
+
+def validate_inputs(recipe):
+    """Input-only contract: stochastic seeds/phases belong to each panel task."""
+    from .run import validate_recipe
+    if recipe.get('schema')!='bsfm.panel-inputs.v1':
+        validate_recipe(recipe)
+        return recipe
+    required={'schema','backend','model','factor_ids','files','dataset_recipe','gpu_runtime'}
+    if set(recipe)!=required|({'flat_range_prior'} if recipe.get('model')=='flat' else set()):
+        raise ValueError('Exact panel input fields required')
+    # Reuse canonical validators; these placeholders are never run or persisted.
+    validate_recipe(dict(recipe,schema='bsfm.sampler-run.v1',chain_id='input-validation',seed=0,
+                         phases=[dict(run_id='input-validation',warmup_steps=20,sweeps=1,save_every=1)]))
+    return recipe
+
+
 def run(panel,task_id,*,seconds,reserve_seconds):
     from .run import check_repository,validate_recipe
     from . import run_inputs
@@ -14,7 +30,7 @@ def run(panel,task_id,*,seconds,reserve_seconds):
     store=TaskStore(panel,task_id);identity=store.spec['identity']
     check_repository(store.panel/'experiment.json',identity['source_commit'])
     record=identity['input_recipe'];run_inputs.authenticate_files(dict(recipe=record))
-    recipe=read_json(record['path']);validate_recipe(recipe)
+    recipe=read_json(record['path']);validate_inputs(recipe)
     if any(k in recipe for k in ('initial_endpoint','initial_checkpoint','transition_policy')):
         raise ValueError('Panel startup uses authenticated GPINIT, not an inherited sampler state')
     if recipe.get('pcg_maximum_iterations',320)!=320:raise ValueError('Explicit PCG override not implemented by diagnostic backend')
@@ -31,7 +47,9 @@ def run(panel,task_id,*,seconds,reserve_seconds):
         if spec!=store.spec or task!=store.task:raise ValueError('Changed session specification')
         target._validate_identities()
     backend=PanelBackend(target,loading,eta,store.task['recipe'],authenticate=authenticate)
-    return run_session(store,backend,seconds=seconds,reserve_seconds=reserve_seconds)
+    result=run_session(store,backend,seconds=seconds,reserve_seconds=reserve_seconds)
+    result['environment_authentication']=environment
+    return result
 
 
 def main():

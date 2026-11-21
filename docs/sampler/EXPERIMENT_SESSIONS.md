@@ -114,7 +114,10 @@ metric record; this means preserved for assessment, not certified posterior draw
 Previous draws are not copied into future state payloads.
 
 `panel_run` runs one task from a frozen manifest with a pinned `identity.input_recipe`
-(path, bytes, SHA-256). The recipe uses the ordinary authenticated input format;
+(path, bytes, SHA-256). New panels use `bsfm.panel-inputs.v1`: backend, model, ordered factor IDs, files,
+dataset recipe, GPU runtime and (for flat) an explicit learned-range prior. Seeds
+and stochastic phase schedules live only in task recipes. Legacy full run-input
+recipes remain readable. The input recipe uses the ordinary authenticated artifacts;
 its digest is `inputs_sha256` and its GPU runtime recipe digest is
 `environment_sha256`. Source, packages, ordered inputs and method are authenticated.
 It requires a GPU and fails instead of silently falling back to CPU.

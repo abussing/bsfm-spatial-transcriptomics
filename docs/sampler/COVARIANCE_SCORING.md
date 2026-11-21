@@ -95,3 +95,46 @@ A study's real-data array and generator reconstruction checks, precise differenc
 from historical recipes and execution receipts belong in its external audit.
 These tests do not certify a sampler, initialization, mesh conversion, GPU scoring
 performance, convergence or the historical recovery score itself.
+
+## Indexed panel integration
+
+`panel_scoring.score_task` reads authenticated immutable `experiment_sessions`
+commits, selects every retained evaluation boundary, and reconstructs features
+through the saved target and original-coordinate positions. It applies alpha
+exactly once. The scoring bank must bind ordered cells/genes/types, entry indices,
+mean-cell block indices, probe IDs/seed, truth actions and functional truths.
+The recipe digest is frozen in the panel identity. No data-dependent choice of
+favorable genes, entries, epochs or clean-looking intervals is made here.
+
+Run scoring separately from the sampler, for example:
+
+```
+python -m bsfm.sampler.panel_scoring PANEL TASK OUTPUT --scoring-recipe RECIPE --max-draws 10
+```
+
+The scorer owns only OUTPUT. A single atomic `scoring.npz` stores cumulative
+operator actions, functional traces, ordered immutable receipt IDs and epochs.
+It checkpoints every ten newly scored draws and at exit. Restart verifies the
+saved receipt prefix and processes only new draws. Losing unpublished scoring
+work never loses a sampler draw or changes sampler RNG. A short batch bounds
+recomputation; the file retains one cumulative action bank rather than one large
+action bank per draw. Truth/fit operators never form the dense gene-cell matrix.
+An optional `--relocations` JSON maps exact original artifact paths to local
+copies; expected hashes and original scoring identities remain unchanged.
+
+The summary's intervals describe the supplied trace; the adaptive diagnostic
+panel is not automatically a posterior-calibration experiment. Functional traces
+remain indexed by chain and tuning epoch. `functional_diagnostics.diagnose`
+requires an explicit frozen-tuning designation, one epoch per chain and equal
+chain lengths; it refuses pooled adaptive epochs. It applies split rank-normalized
+and folded R-hat, rank-normalized bulk ESS, 5%/95% indicator tail ESS and raw-mean
+MCSE. Rank transforms use averaged ranks and Blom normal scores; autocorrelation
+estimation uses the pinned BlackJAX initial-positive/monotone sequence routine.
+Constant functionals are unresolved, never declared converged. At least two chains
+and twenty draws per chain are required to compute a report; that is a technical
+minimum, not a recommended inferential sample size or sufficient evidence.
+
+`test_panel_scoring` checks the real endpoint-to-score bridge for flat and deep
+against independent dense covariance construction, cumulative recovery after
+restart, duplicate/foreign scoring identities, and detection of separated chains.
+These are numerical/controller checks, not evidence of adequate S6 exploration.
