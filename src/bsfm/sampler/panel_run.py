@@ -76,13 +76,18 @@ def run(panel,task_id,*,seconds,reserve_seconds,execution_commit=None):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('panel');parser.add_argument('task')
-    parser.add_argument('--seconds',type=int,default=3300)
+    duration=parser.add_mutually_exclusive_group()
+    duration.add_argument('--seconds',type=int,default=3300)
+    duration.add_argument('--until-complete',action='store_true',
+                          help='No allocation deadline; stop at the configured experiment endpoint or a stop signal')
     parser.add_argument('--reserve-seconds',type=int,default=180)
     args=parser.parse_args()
-    if not 0<args.reserve_seconds<args.seconds<=3500:raise ValueError('Bounded allocation and flush reserve required')
+    if args.reserve_seconds<=0 or (not args.until_complete and not args.reserve_seconds<args.seconds<=3500):
+        raise ValueError('Positive reserve and valid allocation duration required')
     # Deployment shell provides the authenticated CUDA/libdevice path.
     os.environ.update(JAX_PLATFORMS='cuda,cpu',JAX_ENABLE_X64='true',BSFM_EXPERIMENTAL_CUDA='1',
         OPENBLAS_NUM_THREADS='1',OMP_NUM_THREADS='1',MKL_NUM_THREADS='1',XLA_PYTHON_CLIENT_PREALLOCATE='false')
-    print(json.dumps(run(args.panel,args.task,seconds=args.seconds,reserve_seconds=args.reserve_seconds),indent=2))
+    print(json.dumps(run(args.panel,args.task,seconds=None if args.until_complete else args.seconds,
+                              reserve_seconds=args.reserve_seconds),indent=2))
 
 if __name__=='__main__':main()

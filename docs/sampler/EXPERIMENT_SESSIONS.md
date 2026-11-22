@@ -354,3 +354,14 @@ differ; any other source/runtime change is rejected. Each session records both
 commits and changed paths. This narrowly scoped mechanism is not permission to
 resume a scientific change under an old identity. Deployments must preserve their
 old plans and queue/budget history when replacing a held, obsolete worker.
+
+
+For regular batch partitions, `panel_run --until-complete` removes the session's
+elapsed-time cutoff. The external batch script may omit Slurm's time limit when
+the site permits it. The configured phase/sweep endpoint still ends the task;
+stop signals yield at the next safe boundary, and numerical errors still require
+review. This option does not change the hourly Delta dispatcher. When assigning
+independent chains to another cluster, freeze a separate runtime/input identity
+and mark those tasks externally owned in the original dispatcher under its lock.
+Never resume a checkpoint under an unauthenticated different GPU runtime, and
+stratify timing comparisons by hardware/runtime.

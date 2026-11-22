@@ -101,6 +101,18 @@ class SessionsTest(unittest.TestCase):
         self.assertFalse(b.can_start(20));b.request_stop();self.assertFalse(b.can_start(1))
         with self.assertRaises(ValueError):b.can_start(float('nan'))
 
+    def test_until_complete_has_no_elapsed_cutoff_but_honors_stop(self):
+        c=Clock();budget=SessionBudget(None,180,clock=c)
+        c.t=1e12
+        self.assertTrue(budget.can_start(1e9))
+        budget.request_stop();self.assertFalse(budget.can_start(1))
+        with tempfile.TemporaryDirectory() as root:
+            initialize_panel(root,panel());s=TaskStore(root,'config01-chain01');c=Clock()
+            result=run_session(s,Toy(c),seconds=None,reserve_seconds=180,clock=c)
+            self.assertEqual(result['status'],'complete')
+            self.assertIsNone(result['seconds'])
+            self.assertEqual(s.latest()['progress']['sweep'],12)
+
     def test_index_is_not_restart_authority(self):
         with tempfile.TemporaryDirectory() as root:
             initialize_panel(root,panel());s=TaskStore(root,'config01-chain01');e=Toy(Clock());b=e.initial()

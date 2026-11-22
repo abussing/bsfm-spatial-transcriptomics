@@ -232,14 +232,17 @@ class Boundary:
 
 class SessionBudget:
     def __init__(self, seconds, reserve_seconds, *, clock=time.monotonic):
-        if not 0<=reserve_seconds<seconds: raise ValueError("Invalid session budget")
-        self.clock=clock; self.started=clock(); self.deadline=self.started+seconds
+        if reserve_seconds<0 or (seconds is not None and not reserve_seconds<seconds):
+            raise ValueError("Invalid session budget")
+        self.clock=clock; self.started=clock()
+        self.deadline=None if seconds is None else self.started+seconds
         self.reserve=reserve_seconds; self.stop_requested=False
     def request_stop(self,*_): self.stop_requested=True
     def can_start(self, predicted_seconds):
         if not isinstance(predicted_seconds,(int,float)) or not 0<predicted_seconds<float('inf'):
             raise ValueError("Positive conservative next-unit estimate required")
-        return not self.stop_requested and self.clock()+predicted_seconds+self.reserve<self.deadline
+        return not self.stop_requested and (self.deadline is None or
+            self.clock()+predicted_seconds+self.reserve<self.deadline)
     @contextmanager
     def signals(self):
         old={}
