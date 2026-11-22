@@ -19,7 +19,27 @@ def validate_inputs(recipe):
     return recipe
 
 
-def run(panel,task_id,*,seconds,reserve_seconds):
+def authenticate_execution(recipe_path, original_commit, execution_commit=None):
+    """Admit a pinned storage-only repair without changing scientific identity."""
+    import subprocess
+    from .run import check_repository
+    from .run_inputs import REPO
+    actual=execution_commit or original_commit
+    check_repository(recipe_path,actual)
+    changed=[]
+    if actual!=original_commit:
+        # Fixed code allowlist, never supplied by a mutable deployment manifest.
+        allowed={'src/bsfm/sampler/experiment_sessions.py',
+                 'src/bsfm/sampler/panel_run.py','src/bsfm/sampler/panel_dispatch.py'}
+        changed=subprocess.check_output(['git','diff','--name-only',original_commit,actual,'--'],
+                                        cwd=REPO,text=True).splitlines()
+        if any(p not in allowed and not p.startswith(('docs/','tests/')) for p in changed):
+            raise ValueError('Execution repair changes scientific/runtime source')
+    return dict(original_source_commit=original_commit,execution_source_commit=actual,
+                compatibility='identical-scientific-source',changed_paths=changed)
+
+
+def run(panel,task_id,*,seconds,reserve_seconds,execution_commit=None):
     from .run import check_repository,validate_recipe
     from . import run_inputs
     from .checkpoint_contract import digest
@@ -28,7 +48,7 @@ def run(panel,task_id,*,seconds,reserve_seconds):
     from .panel_backend import PanelBackend
     from .flat_control import FlatTarget
     store=TaskStore(panel,task_id);identity=store.spec['identity']
-    check_repository(store.panel/'experiment.json',identity['source_commit'])
+    provenance=authenticate_execution(store.panel/'experiment.json',identity['source_commit'],execution_commit)
     record=identity['input_recipe'];run_inputs.authenticate_files(dict(recipe=record))
     recipe=read_json(record['path']);validate_inputs(recipe)
     if any(k in recipe for k in ('initial_endpoint','initial_checkpoint','transition_policy')):
@@ -47,7 +67,8 @@ def run(panel,task_id,*,seconds,reserve_seconds):
         if spec!=store.spec or task!=store.task:raise ValueError('Changed session specification')
         target._validate_identities()
     backend=PanelBackend(target,loading,eta,store.task['recipe'],authenticate=authenticate)
-    result=run_session(store,backend,seconds=seconds,reserve_seconds=reserve_seconds)
+    result=run_session(store,backend,seconds=seconds,reserve_seconds=reserve_seconds,
+                       execution_provenance=provenance)
     result['environment_authentication']=environment
     return result
 

@@ -164,7 +164,8 @@ def worker(path,expected,taskid):
     from bsfm.sampler.panel_run import run
     started=time.monotonic();receipt={}
     try:
-        receipt=run(task['panel'],taskid,seconds=plan['session_seconds'],reserve_seconds=plan['reserve_seconds'])
+        receipt=run(task['panel'],taskid,seconds=plan['session_seconds'],reserve_seconds=plan['reserve_seconds'],
+                    execution_commit=plan['sampler_commit'])
     except BaseException as exc:
         receipt=dict(status='error',error_type=type(exc).__name__,error=str(exc));raise
     finally:

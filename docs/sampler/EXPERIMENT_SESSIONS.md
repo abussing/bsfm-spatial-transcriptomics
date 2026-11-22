@@ -332,3 +332,25 @@ time and excludes queue waits.
 budget and task caps, persist-before-submit ordering, ambiguous/rejected
 submission handling, adopted-job accounting, and a mocked two-job dispatch cycle.
 A live GPU handoff remains separate evidence.
+
+
+## Linear checkpoint validation and storage-only repairs
+
+Each writer lease fully authenticates the receipt chain and historical payloads
+once on resume. Subsequent publications check the authenticated current receipt
+and absent successor, and validate/hash the newly serialized state and metrics.
+Only the lease owner caches the head. The cache is discarded on lease exit and
+invalidated before publication, so a failure after atomic rename requires a new
+audit. `index.json` remains advisory. External edits to older immutable files are
+caught on the next full audit; no concurrent writer is supported. Session receipts
+separate initial history validation, numerical advancement, publication, reload,
+and final receipt-audit times. Checkpoint frequency and RNG state are unchanged.
+
+A frozen dispatcher may pin a newer storage repair commit while retaining the
+original experiment hash and all existing checkpoints. `panel_run` requires a
+clean exact execution commit and checks its Git diff against the original commit.
+Only the session storage layer, panel launcher, dispatcher, tests and docs may
+differ; any other source/runtime change is rejected. Each session records both
+commits and changed paths. This narrowly scoped mechanism is not permission to
+resume a scientific change under an old identity. Deployments must preserve their
+old plans and queue/budget history when replacing a held, obsolete worker.

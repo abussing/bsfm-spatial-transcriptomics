@@ -126,6 +126,69 @@ class SessionsTest(unittest.TestCase):
                 run_session(s,good,seconds=10,reserve_seconds=1,clock=good.clock)
             self.assertEqual(good.initial_calls,0)
 
+    def test_history_scan_count_and_legacy_state_bytes(self):
+        from unittest.mock import patch
+        class RescanningStore(TaskStore):
+            def _commit_head(self):
+                return self.latest(verify_payloads=False)
+        with tempfile.TemporaryDirectory() as a,tempfile.TemporaryDirectory() as b:
+            for root in (a,b):initialize_panel(root,panel())
+            fast=TaskStore(a,'config01-chain01')
+            old=RescanningStore(b,'config01-chain01')
+            c=Clock()
+            with patch.object(fast,'latest',wraps=fast.latest) as scan:
+                run_session(fast,Toy(c),seconds=30,reserve_seconds=1,clock=c)
+                self.assertEqual(scan.call_count,2)  # entry + final audit, not 13 commits
+            c=Clock();run_session(old,Toy(c),seconds=30,reserve_seconds=1,clock=c)
+            for i in range(13):
+                relative=Path('commits')/f'{i:012d}'/'state.bin'
+                self.assertEqual((fast.root/relative).read_bytes(),(old.root/relative).read_bytes())
+
+    def test_cache_is_not_shared_with_caller_and_head_tamper_is_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            initialize_panel(root,panel());s=TaskStore(root,'config01-chain01');e=Toy(Clock());b=e.initial()
+            with s.lock():
+                h=s.commit(None,b.payload,b.cursor,b.metrics,validate=e.decode,session_id='test')
+                original=h['sha256'];h['progress']['sweep']=999
+                self.assertEqual(s._commit_head()['progress']['sweep'],0)
+                (s.root/'commits/000000000000/receipt.json').write_text('{}')
+                with self.assertRaisesRegex(ValueError,'receipt changed'):
+                    s.commit(original,b.payload,b.cursor,b.metrics,validate=e.decode,session_id='test')
+
+    def test_after_publish_failure_can_retry_in_same_lease(self):
+        with tempfile.TemporaryDirectory() as root:
+            initialize_panel(root,panel());s=TaskStore(root,'config01-chain01');e=Toy(Clock());b=e.initial()
+            def fault(event):
+                if event=='after_publish':raise RuntimeError('loss')
+            with s.lock():
+                with self.assertRaisesRegex(RuntimeError,'loss'):
+                    s.commit(None,b.payload,b.cursor,b.metrics,validate=e.decode,session_id='test',fault=fault)
+                with self.assertRaisesRegex(ValueError,'Stale'):
+                    s.commit(None,b.payload,b.cursor,b.metrics,validate=e.decode,session_id='test')
+                h=s.latest();n=e.advance(e.decode(b.payload,b.cursor),b.cursor)
+                h=s.commit(h['sha256'],n.payload,n.cursor,n.metrics,validate=e.decode,session_id='test')
+                self.assertEqual(h['sequence'],1)
+
+    def test_reentering_lease_audits_historical_payloads(self):
+        with tempfile.TemporaryDirectory() as root:
+            initialize_panel(root,panel());s=TaskStore(root,'config01-chain01');e=Toy(Clock());b=e.initial()
+            with s.lock():
+                h=s.commit(None,b.payload,b.cursor,b.metrics,validate=e.decode,session_id='test')
+                n=e.advance(e.decode(b.payload,b.cursor),b.cursor)
+                h=s.commit(h['sha256'],n.payload,n.cursor,n.metrics,validate=e.decode,session_id='test')
+            (s.root/'commits/000000000000/state.bin').write_bytes(b'damaged')
+            with s.lock(),self.assertRaisesRegex(ValueError,'hash mismatch'):
+                s.commit(h['sha256'],n.payload,n.cursor,n.metrics,validate=e.decode,session_id='test')
+
+    def test_unexpected_successor_is_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            initialize_panel(root,panel());s=TaskStore(root,'config01-chain01');e=Toy(Clock());b=e.initial()
+            with s.lock():
+                s.latest()
+                (s.root/'commits/000000000000').mkdir()
+                with self.assertRaisesRegex(ValueError,'Unexpected successor'):
+                    s.commit(None,b.payload,b.cursor,b.metrics,validate=e.decode,session_id='test')
+
     def test_duplicate_configuration_chain_is_rejected(self):
         spec=panel();extra=copy.deepcopy(spec['tasks'][0]);extra['task_id']='alias'
         spec['tasks'].append(extra)

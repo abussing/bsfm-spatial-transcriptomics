@@ -4,6 +4,7 @@ This is a persistence/controller layer, not a statistical sampler. A scientific
 backend must authenticate and encode ALL Gibbs, RNG, tuning and adaptation state.
 """
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass
 import csv
 import json
@@ -110,13 +111,20 @@ class TaskStore:
         self.task=tasks[name(task_id)]
         self.task_hash=digest(self.task)
         self.root=safe(self.panel/"tasks"/task_id)
+        self._head_ready=False
+        self._head=None
 
     @contextmanager
     def lock(self):
         with writer(self.root):
             for sub in ("commits","attempts","sessions"):
                 (self.root/sub).mkdir(exist_ok=True)
-            yield self
+            self._head_ready=False
+            try:
+                yield self
+            finally:
+                self._head_ready=False
+                self._head=None
 
     def _owned(self):
         if not owns_publication(self.root,self.root):
@@ -148,7 +156,32 @@ class TaskStore:
                          or head["progress"]["phase"]=="complete"):
                 raise ValueError("Progress regression")
             previous=row["sha256"]; head=row
+        if verify_payloads and owns_publication(self.root,self.root):
+            self._head=deepcopy(head)
+            self._head_ready=True
         return head
+
+    def _commit_head(self):
+        """One full audit per writer lease, then constant-size predecessor checks.
+
+        Published directories are immutable and this lease is the only writer.
+        Historical damage is detected by the full audit at every resume, not by
+        quadratic rescanning after each bounded numerical unit.
+        """
+        self._owned()
+        if not self._head_ready:
+            self.latest()
+        head=self._head
+        seq=0 if head is None else head['sequence']+1
+        if head is not None:
+            path=self.root/'commits'/f"{head['sequence']:012d}"/'receipt.json'
+            if read_json(path)!=head:
+                self._head_ready=False
+                raise ValueError('Current receipt changed during writer lease')
+        if safe(self.root/'commits'/f'{seq:012d}').exists():
+            self._head_ready=False
+            raise ValueError('Unexpected successor during writer lease')
+        return deepcopy(head)
 
     def load(self, head, decode):
         path=self.root/"commits"/f'{head["sequence"]:012d}'/"state.bin"
@@ -159,9 +192,7 @@ class TaskStore:
         """Publish state and metrics together, or neither; orphan attempts ignored."""
         self._owned(); name(session_id); validate_progress(cursor)
         if not isinstance(payload,bytes): raise TypeError("Serialized state bytes required")
-        # Existing immutable payloads are checked at session entry. Do not
-        # reread every historical array after every short warmup chunk.
-        head=self.latest(verify_payloads=False)
+        head=self._commit_head()
         actual=None if head is None else head["sha256"]
         if actual!=expected: raise ValueError("Stale predecessor")
         if head and (cursor["sweep"]<head["progress"]["sweep"]
@@ -170,6 +201,8 @@ class TaskStore:
             raise ValueError("Progress regression")
         validate(payload,cursor)  # independent scientific decoder, before publication
         seq=0 if head is None else head["sequence"]+1
+        # If publication is interrupted, the next attempt must re-audit disk.
+        self._head_ready=False
         temp=Path(tempfile.mkdtemp(prefix="pending-",dir=self.root/"attempts"))
         with (temp/"state.bin").open("xb") as f:
             f.write(payload); f.flush(); os.fsync(f.fileno())
@@ -185,6 +218,8 @@ class TaskStore:
         publish(temp,self.root/"commits"/f"{seq:012d}"); _sync(self.root/"commits")
         fault("after_publish")
         advisory(self.root/"index.json",row)
+        self._head=deepcopy(row)
+        self._head_ready=True
         return row
 
 
@@ -217,7 +252,7 @@ class SessionBudget:
             for sig,handler in old.items(): signal.signal(sig,handler)
 
 
-def run_session(store, backend, *, seconds, reserve_seconds, session_id=None, clock=time.monotonic):
+def run_session(store, backend, *, seconds, reserve_seconds, session_id=None, clock=time.monotonic, execution_provenance=None):
     """Backend performs bounded scientific units, each ending at a safe cursor.
 
     authenticate(spec, task), initial(), decode(bytes,cursor), advance(state,cursor),
@@ -230,16 +265,23 @@ def run_session(store, backend, *, seconds, reserve_seconds, session_id=None, cl
         backend.authenticate(store.spec,store.task)
         if (store.root/'review-required.json').exists():
             raise RuntimeError('Recorded numerical/backend failure requires explicit review; not a wall-time resume')
+        tick=clock()
         head=store.latest(); state=None
+        timings=dict(history_validation_seconds=clock()-tick,advance_seconds=0.,
+                     publication_seconds=0.,restore_seconds=0.,final_audit_seconds=0.)
         start=head
         receipt=dict(session_id=sid,slurm_job_id=os.environ.get("SLURM_JOB_ID"),
                      starting_sequence=None if start is None else start["sequence"],
                      status="running",seconds=seconds,reserve_seconds=reserve_seconds)
+        receipt["execution_provenance"]=execution_provenance
+        receipt["timings"]=timings
         path=store.root/"sessions"/(name(sid)+".json")
         if path.exists(): raise ValueError("Session id already used")
         advisory(path,receipt)
         try:
-            if head is not None: state=store.load(head,backend.decode)
+            if head is not None:
+                tick=clock();state=store.load(head,backend.decode)
+                timings["restore_seconds"]+=clock()-tick
             while head is None or head["progress"]["phase"]!="complete":
                 cursor=None if head is None else head["progress"]
                 estimate=backend.estimate_seconds(state,cursor)
@@ -248,11 +290,15 @@ def run_session(store, backend, *, seconds, reserve_seconds, session_id=None, cl
                 tick=clock()
                 bound=backend.initial() if head is None else backend.advance(state,cursor)
                 metrics=dict(bound.metrics,session_unit_seconds=clock()-tick)
+                timings["advance_seconds"]+=metrics["session_unit_seconds"]
+                tick=clock()
                 head=store.commit(None if head is None else head["sha256"],bound.payload,
                     bound.cursor,metrics,validate=backend.decode,session_id=sid)
+                timings["publication_seconds"]+=clock()-tick
                 # Continue from exactly the serialized state; flush accelerator work
                 # before encoding, and include serialization cost in session timing.
-                state=store.load(head,backend.decode)
+                tick=clock();state=store.load(head,backend.decode)
+                timings["restore_seconds"]+=clock()-tick
             else: receipt["status"]="complete"
         except BaseException as exc:
             receipt.update(status="error",error_type=type(exc).__name__,error=str(exc))
@@ -260,7 +306,8 @@ def run_session(store, backend, *, seconds, reserve_seconds, session_id=None, cl
             raise
         finally:
             # Re-scan: publication may have succeeded before an interruption.
-            end=store.latest(verify_payloads=False)
+            tick=clock();end=store.latest(verify_payloads=False)
+            timings["final_audit_seconds"]+=clock()-tick
             receipt.update(ending_sequence=None if end is None else end["sequence"],
                            elapsed_seconds=clock()-budget.started)
             advisory(path,receipt)
