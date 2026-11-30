@@ -13,6 +13,8 @@ from .prepare import json_write
 
 def numerical(rule, out, reference):
     rng=np.random.default_rng(411)
+    omega,weight=load_rule(rule)
+    np.testing.assert_allclose(np.sum(weight[:,None]**2*omega**2,axis=0),1.,atol=3e-6,rtol=0)
     s=rng.uniform(-.48,.48,(24,2));p=PDE(s,k=11)
     # Compare the conservative port against the supplied implementation.
     sys.path.insert(0,str(reference));import pilot, study
