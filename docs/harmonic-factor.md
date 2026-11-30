@@ -230,3 +230,12 @@ domains and resolution checks are required. Quantile intervals are conditional
 factor-scale intervals, never full covariance credible intervals. The workflow
 `shrinkage_reference_run` compares the same endpoints, reports raw/aligned
 identities, and records prior-only quantiles without tuning against truth.
+
+`paint_energy_audit` evaluates authenticated physical paints under fitted,
+intended dense and generating covariances at saved states. It reuses the
+loading-based permutation/sign alignment, separates loading-norm restoration
+from norm-only direction comparison and endpoint oracle scaling, and reports
+quadratic, determinant and residual cross terms. Sorted fitted-eigenbasis
+energies describe GP compatibility; they do not establish full-posterior
+support or prescribe a correction. Generating diagonal terms and all input
+identities belong in the external specification.
