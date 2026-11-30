@@ -116,3 +116,12 @@ run specification. Truth is used only for recovery, label alignment and a
 clearly labeled known-kernel control. Density profiles are conditional on the
 remaining parameters; they do not measure posterior mass or certify a new MCMC
 move. A better truth match alone is never evidence that the sampler should move.
+
+The complementary `basis_profile` evaluator performs bounded optimization of a
+shared loading transformation after integrating all paints. It compares fixed
+versus integrated local shrinkage, optional spatial-fraction adjustment, and an
+explicit known-kernel control. This diagnoses which conditional restrictions
+prevent covariance recovery; it does not create posterior samples or replace
+the fitter. Kernels, noise, and global shrinkage are held at the saved state.
+The objective uses expanded loadings and the existing Beta prior in logit-zeta
+coordinates. Analytic gradients are checked by central differences before use.
