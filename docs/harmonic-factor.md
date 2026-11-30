@@ -58,3 +58,8 @@ to ArviZ diagnostics, avoiding version-dependent from_dict group conventions.
 Multi-chain validation must exercise R-hat, bulk/tail ESS and MCSE; a two-draw
 rendering check cannot validate that branch. A reporting-only repair does not
 require regenerating the preserved sampler draws.
+
+The read-only profile_target entrypoint times conductivity, FEM forward/adjoint,
+Fourier features and dense Gaussian operations at trusted saved states, with
+geometry caches invalidated. These CPU timings identify acceleration candidates;
+they do not establish a GPU speedup. It never advances or overwrites a chain.
