@@ -4,7 +4,7 @@ Port of the authenticated collapsed_laml_study dense objective and bounded
 LAML profile. Uses the canonical harmonic PDE; no generating warp or covariance
 is passed to optimization. Input paint is never standardized.
 """
-import argparse,json,time
+import argparse,json,time,hashlib
 from pathlib import Path
 import numpy as np
 from scipy.linalg import cho_factor,cho_solve
@@ -48,7 +48,9 @@ def fit(root,task):
     start=time.perf_counter();out=root/'fits'/f'task-{task:02d}';out.mkdir(parents=True,exist_ok=True)
     if (out/'selected.json').exists():return
     protocol=json.loads((root/'run-spec.json').read_text());meta=protocol['tasks'][task]
-    data=load(root/'inputs'/f'task-{task:02d}.npz');p=PDE(data['slocs'],k=11);obj=Objective(p,data['paint'],float(data['zeta']))
+    input_path=root/'inputs'/f'task-{task:02d}.npz'
+    if hashlib.sha256(input_path.read_bytes()).hexdigest()!=meta['input_sha256']:raise ValueError('Paint input hash drift')
+    data=load(input_path);p=PDE(data['slocs'],k=11);obj=Objective(p,data['paint'],float(data['zeta']))
     q=2*p.q;dim=q+3;pen=np.r_[np.zeros(3),np.ones(q)];x=np.zeros(dim);affine_start=x.copy()
     # Targeted check of the adapted nuisance-scale objective on this actual paint.
     checks=[];probe=np.r_[.03,-.02,.04,np.random.default_rng(91).normal(0,.03,q)]
@@ -112,6 +114,7 @@ def prepare(spec):
         for k in range(4):
             task=len(tasks);tasks.append(dict(task=task,kind='estimated_paint',factor=k,endpoint=j,source_sweep=spec['milestone']))
             np.savez_compressed(out/'inputs'/f'task-{task:02d}.npz',slocs=data['slocs'],paint=ep['F'][k],zeta=truth['zeta'][k])
+    for task in tasks:task['input_sha256']=hashlib.sha256((out/'inputs'/f"task-{task['task']:02d}.npz").read_bytes()).hexdigest()
     p=dict(source_commit=spec['source_commit'],tasks=tasks,smoothing_grid=[None,30.,3.,.3,.03],stage='initial 20 fits only',
         parent_spec=spec,known_nuisance='physical F marginal variance 1, true zeta per matched factor, no extra observation variance',
         alignment='Sign/permutation from saved physical B, same as saved-state audit; no rescaling F, no truth warps/starts',
