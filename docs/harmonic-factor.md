@@ -52,3 +52,9 @@ Ordinary paints are used without selecting for favorable fitted recovery.
 Entrypoints: `bsfm.harmonic.prepare`, `validate`, `run`, and `score`.
 Individual run specifications, source hashes, job IDs and outcomes belong in the
 external analysis directory. Source and frozen inputs must match on restart.
+
+Scoring passes an explicitly dimensioned xarray Dataset (chain, draw, probe)
+to ArviZ diagnostics, avoiding version-dependent from_dict group conventions.
+Multi-chain validation must exercise R-hat, bulk/tail ESS and MCSE; a two-draw
+rendering check cannot validate that branch. A reporting-only repair does not
+require regenerating the preserved sampler draws.

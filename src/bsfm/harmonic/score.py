@@ -91,7 +91,10 @@ def score(root,runs,out):
         m=min(map(len,chaintraces))
         if len(chaintraces)>=2 and m>=20:
             import arviz as az
-            cube=np.array([a[-m:] for a in chaintraces]);idata=az.from_dict(posterior={'covariance_probe':cube})
+            import xarray as xr
+            cube=np.array([a[-m:] for a in chaintraces])
+            # Dataset input works across ArviZ's InferenceData/DataTree API change.
+            idata=xr.Dataset({'covariance_probe': (('chain', 'draw', 'probe'), cube)})
             rh=np.asarray(az.rhat(idata,method='rank')['covariance_probe'])
             ess=np.asarray(az.ess(idata,method='bulk')['covariance_probe'])
             tail=np.asarray(az.ess(idata,method='tail')['covariance_probe'])
