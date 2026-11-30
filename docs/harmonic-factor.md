@@ -20,6 +20,11 @@ statistics, and the stepped-out nugget slice. The registered L14 rule is retaine
 The small-N pilot uses the algebraically equivalent cell-space Cholesky for the
 finite-feature likelihood and joint eta draw. Numerical admission checks compare
 it to the feature-space likelihood and an independent Gaussian conditional.
+The registered nominal ell=.14 rule has spectral variance 4/.14^2, hence SE
+length .07. Its frequencies are multiplied by .07 when evaluating the harmonic
+reference's unit-SE coordinates z. The flat control retains its legacy nominal
+range convention (z=2*s/ell) and its existing range prior. This explicit unit
+conversion changes neither the registered quadrature nor the canonical flat kernel.
 
 Order is one Lambda / joint eta / sigma cycle, then MGP, exact PX, random factor
 order, collapsed slice/NUTS and eta refresh. No eta draw occurs between slice and

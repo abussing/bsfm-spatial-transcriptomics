@@ -20,7 +20,10 @@ def load_rule(path):
     a = {k: np.asarray(v, float) for k, v in meta['arrays'].items()}
     assert a['omega'].shape == (392, 2)
     np.testing.assert_allclose(a['weights'].sum(), 1., atol=2e-14, rtol=0)
-    return a['omega']*.14, a['sqrt_weights']
+    # The canonical registry at nominal ell=.14 has spectral variance 4/.14^2,
+    # i.e. SE length .07. The harmonic reference uses UNIT-SE coordinates z.
+    # Convert that convention explicitly; never double the physical frequency.
+    return a['omega']*.07, a['sqrt_weights']
 
 
 def features(z, omega, weights):
@@ -57,7 +60,8 @@ class FactorTarget:
         if self.geometry_key is not None and np.array_equal(key, self.geometry_key):
             return self.cache
         if self.model == 'flat':
-            z = self.pde.s/np.exp(q[1])
+            # Preserve the legacy flat ell prior and its actual covariance.
+            z = 2*self.pde.s/np.exp(q[1])
             aux = None
         else:
             # Fixed coefficients, not rho-dependent whitening: rho changes the
