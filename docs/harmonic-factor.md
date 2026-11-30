@@ -221,3 +221,12 @@ The harmonic pilot calls `sample_delta_tau` with its actual defaults: shapes
 3.1 hierarchy or an inferred continuous sharing update when auditing these runs.
 A proposed independent global Gamma prior must be calibrated from the actual
 saved-run settings before recovery scores are considered.
+
+`scale_reference` integrates local precisions analytically and then evaluates
+continuous frozen-orbit scale/global-precision references. Cumulative MGP uses
+weighted log-domain forward/backward integration; independent Gamma uses a
+one-dimensional log-concave marginal and inverse-Gamma/Gamma mixtures. Expanded
+domains and resolution checks are required. Quantile intervals are conditional
+factor-scale intervals, never full covariance credible intervals. The workflow
+`shrinkage_reference_run` compares the same endpoints, reports raw/aligned
+identities, and records prior-only quantiles without tuning against truth.
