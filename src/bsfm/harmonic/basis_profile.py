@@ -18,6 +18,7 @@ class BasisTarget:
         self.Y,self.ids,self.sigma,self.R,self.B,self.phi,self.tau,self.zeta=Y,ids,sigma,R,B,phi,tau,zeta
         self.free_zeta,self.collapse_phi=free_zeta,collapse_phi
         self.k=B.shape[-1];self.n=Y.shape[1];self.calls=0
+        self.loading_prior_weight=1.;self.zeta_prior_weight=1.
 
     def decode(self,x):
         A=x[:self.k**2].reshape(self.k,self.k)
@@ -48,17 +49,17 @@ class BasisTarget:
         qb=loading_quadratic(B);ph=self.phi
         if self.collapse_phi:ph=(1.5+len(B)/2)/(1.5+.5*self.tau*qb)
         oi=(B-.2/(.8+len(B)*.2)*B.sum(axis=0)[None,:,:])/.8
-        gradB-=oi*(self.tau*ph)[None,:,:]
-        val+=loading_logp(B,self.phi,self.tau,self.collapse_phi)
+        gradB-=self.loading_prior_weight*oi*(self.tau*ph)[None,:,:]
+        val+=self.loading_prior_weight*loading_logp(B,self.phi,self.tau,self.collapse_phi)
         ga=np.einsum('cgk,cgl->kl',self.B,gradB).ravel()
         # Beta(2,2) density including the logit Jacobian, same x=logit(zeta) chart.
-        val+=2*np.sum(np.log(z)+np.log1p(-z))
+        val+=self.zeta_prior_weight*2*np.sum(np.log(z)+np.log1p(-z))
         if self.free_zeta:
             gz=[]
             for j in range(k):
                 second=S[j*n:(j+1)*n,j*n:(j+1)*n]+np.outer(mean[j],mean[j])
                 v=ctx.inverse[j];G=.5*(v@second@v-v)
-                gz.append(z[j]*(1-z[j])*np.sum(G*(self.R[j]-np.eye(n)))+2-4*z[j])
+                gz.append(z[j]*(1-z[j])*np.sum(G*(self.R[j]-np.eye(n)))+self.zeta_prior_weight*(2-4*z[j]))
             ga=np.r_[ga,gz]
         if not np.isfinite(val) or not np.isfinite(ga).all():raise FloatingPointError('nonfinite profile')
         return -float(val),-ga
@@ -70,8 +71,9 @@ def self_test():
     B=rng.normal(size=(c,g,k));phi=np.exp(rng.normal(size=(g,k)));tau=np.array([.8,1.2]);z=np.array([.7,.6])
     pos=rng.normal(size=(k,n,2));R=np.array([np.exp(-.5*np.sum((p[:,None]-p[None,:])**2,axis=-1)) for p in pos])
     errors=[]
-    for cp in [False,True]:
+    for cp,pw in [(False,1.),(True,1.),(True,0.)]:
         t=BasisTarget(Y,ids,sig,R,B,phi,tau,z,True,cp)
+        t.loading_prior_weight=t.zeta_prior_weight=pw
         x=np.r_[np.eye(k).ravel(),logit(z)];v,gr=t.value_gradient(x);fd=[]
         for j in range(len(x)):
             dx=np.zeros_like(x);dx[j]=1e-5
@@ -99,12 +101,14 @@ def main(spec_path,chain):
     for t,f in enumerate(order):Roracle[f]=truth['kernels'][t];zoracle[f]=truth['zeta'][t]
     arms=[('fixed_phi',False,False,False,False),('integrated_phi',False,True,False,False),
           ('integrated_phi_free_zeta',True,True,False,False),('oracle_kernel_integrated_phi',False,True,True,True),
-          ('oracle_shape_only',False,True,True,False),('oracle_zeta_only',False,True,False,True)]
+          ('oracle_shape_only',False,True,True,False),('oracle_zeta_only',False,True,False,True),
+          ('likelihood_only_free_zeta',True,True,False,False)]
     if 'basis_arms' in spec:arms=[a for a in arms if a[0] in spec['basis_arms']]
     records=[];started=time.perf_counter()
     for name,free,collapse,oracle_shape,oracle_zeta in arms:
         r=Roracle if oracle_shape else R;z=zoracle if oracle_zeta else d['zeta']
         target=BasisTarget(Y,ids,d['sigma2'],r,B,d['phi'],d['tau'],z,free,collapse)
+        if name=='likelihood_only_free_zeta':target.loading_prior_weight=target.zeta_prior_weight=0.
         x=np.r_[np.eye(k).ravel(),logit(z)] if free else np.eye(k).ravel()
         startvalue=target.value_gradient(x)[0]
         bounds=[(-3.,3.)]*(k*k)+([(-7.,7.)]*k if free else [])
@@ -119,6 +123,8 @@ def main(spec_path,chain):
         ml_truth=MarginalPaints(Y,ids,d['sigma2'],Qt).value(trueB)
         records.append(dict(arm=name,chain=chain,calls=target.calls,iterations=opt.nit,success=bool(opt.success),message=str(opt.message),
             observed_log_likelihood_start=ml_start,observed_log_likelihood_candidate=ml_end,truth_log_likelihood=ml_truth,
+            loading_prior_delta=float(loading_logp(bb,d['phi'],d['tau'],collapse)-loading_logp(B,d['phi'],d['tau'],collapse)),
+            zeta_prior_delta=float(2*np.sum(np.log(zz)+np.log1p(-zz)-np.log(z)-np.log1p(-z))),
             density_gain=float(startvalue-opt.fun),gradient_max=float(np.max(abs(opt.jac))),
             base_recovery=recovery(basecov,T),candidate_recovery=recovery(C,T),A=A,zeta_start=z,zeta_end=zz,
             norm_ratio_start=np.linalg.norm(B.reshape(-1,k),axis=0)/np.linalg.norm(tb[:,np.argsort(order)],axis=0),

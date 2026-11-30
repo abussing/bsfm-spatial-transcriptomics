@@ -129,3 +129,8 @@ A crossed oracle diagnostic can replace kernel shape and spatial fraction
 separately. These controls distinguish the two contributions to normalized
 factor covariance; they cannot be used as fitting starts. Record the observed
 Gaussian likelihood separately from loading and spatial-fraction priors.
+An explicitly labeled likelihood-only profile can diagnose conditional prior
+influence. It drops loading and zeta priors only in that evaluator objective;
+it is not a modified sampler, posterior sample, or recommended statistical
+model. Compare its likelihood gain and prior penalties to the posterior-density
+profile; conditional optimization does not establish full posterior bias.
