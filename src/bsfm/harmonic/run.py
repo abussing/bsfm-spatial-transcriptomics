@@ -35,7 +35,7 @@ def atomic_pickle(path, value):
 
 
 class Runner:
-    def __init__(self, root, out, rule, model, seed, recipe):
+    def __init__(self, root, out, rule, model, seed, recipe, initial=None):
         self.root,self.out,self.model,self.seed,self.recipe=root,out,model,int(seed),recipe
         out.mkdir(parents=True,exist_ok=True);(out/'draws').mkdir(exist_ok=True)
         self.log=(out/'events.jsonl').open('a',buffering=1)
@@ -54,6 +54,12 @@ class Runner:
         hashes={f.name:hashlib.sha256(f.read_bytes()).hexdigest()
                 for f in (root/'data.npz',root/'gpinit.npz',root/'bank.npz',rule)}
         self.identity=dict(code=code,inputs=hashes,model=model,seed=seed,recipe=recipe)
+        if initial is not None:
+            from .initialize import read_initial
+            initial_arrays, initial_record = read_initial(initial, hashes, model)
+            self.identity['initial_state']=dict(
+                sha256=hashlib.sha256(initial.read_bytes()).hexdigest(),
+                manifest_sha256=hashlib.sha256(initial.with_suffix('.json').read_bytes()).hexdigest())
         checkpoint=out/'checkpoint.pkl'
         if checkpoint.exists():
             # Only self-created trusted checkpoint, never arbitrary downloaded pickle.
@@ -92,9 +98,17 @@ class Runner:
                 windows=[[] for _ in range(self.k)],bad_windows=[0]*self.k,
                 kernel_tune=[recipe['provisional']]*self.k,seconds=0.,checkpoints=0)
             self.kernels=[None]*self.k
-            self.emit('initialized',init='canonical GP-smooth/SVD; identity harmonic coefficients; observed-data range start',
-                      truth_access=False,px=px)
+            if initial is not None:
+                for key, value in initial_arrays.items():
+                    self.state[key]=value.copy()
+                self.emit('imported_initial_state',source=initial_record,
+                          tuning_reused=False,truth_access=False)
+            self.emit('initialized',init=('coherent flat state plus optimized harmonic warps' if initial is not None
+                      else 'canonical GP-smooth/SVD; identity harmonic coefficients; observed-data range start'),
+                      truth_access=False,px=px if initial is None else None)
         self.start=time.perf_counter()
+        if not checkpoint.exists() and self.recipe.get('audit_stages',False):
+            self.save_audit('initial')
 
     def emit(self,event,**values):
         def default(v):
@@ -156,6 +170,8 @@ class Runner:
                 if s['factor']==self.k:
                     s['factor']=0;s['stage_sweeps']=0
                     s['stage']='settle' if s['stage']=='provisional' else 'production'
+                    if self.recipe.get('audit_stages',False):
+                        self.save_audit('after_provisional' if s['stage']=='settle' else 'after_final_adaptation')
 
     def sweep(self):
         s=self.state;started=time.perf_counter()
@@ -197,21 +213,29 @@ class Runner:
                 s['stage']='rewarm';s['factor']=j;s['adapt_done']=0;self.kernels[j]=None
                 self.emit('rewarm_trigger',factor=j,candidates=candidates,sweep=s['sweeps'],epoch=s['epoch'])
         elif s['stage']=='settle' and s['stage_sweeps']==self.recipe['settle']:
+            if self.recipe.get('audit_stages',False):self.save_audit('after_settling')
             s['stage']='final_adapt';s['factor']=0;s['adapt_done']=0;self.kernels=[None]*self.k
         elif s['stage']=='cooldown' and s['stage_sweeps']==self.recipe['cooldown']:
             s['stage']='production';s['stage_sweeps']=0
         if s['sweeps']%10==0:
+            if self.recipe.get('audit_stages',False):self.save_audit('sweep')
             print('GIBBS',s['stage'],'sweep',s['sweeps'],'retained',s['retained'],'epoch',s['epoch'],
                   'rewarm',s['rewarms'],'seconds',round(self.elapsed(),1),flush=True)
 
     def save_draw(self):
+        self.save_state(self.out/'draws'/f"sweep-{self.state['sweeps']:06d}.npz")
+
+    def save_audit(self,label):
+        folder=self.out/'audit';folder.mkdir(exist_ok=True)
+        self.save_state(folder/f"{self.state['sweeps']:06d}-{label}-epoch{self.state['epoch']}.npz")
+
+    def save_state(self,name):
         s=self.state;cells=self.bank['cells'];kernels=[];det=[];geometry=[]
         for j,t in enumerate(self.targets):
             z,_,R,aux=t.geometry(s['q'][j]);kernels.append(R[np.ix_(cells,cells)])
             if aux is not None:
                 geometry.append(z);det.append(t.pde.geom(aux[0]))
             else:geometry.append(z);det.append(dict(flips=0,min_det=1.))
-        name=self.out/'draws'/f"sweep-{s['sweeps']:06d}.npz"
         temporary=name.with_suffix('.tmp.npz')
         np.savez_compressed(temporary,**{k:s[k] for k in ('loading','eta','alpha','zeta','sigma2','phi','delta','tau','q','logn')},
             kernels=kernels,warped=geometry,epoch=s['epoch'],sweep=s['sweeps'],
@@ -257,8 +281,9 @@ def main():
     a=argparse.ArgumentParser();a.add_argument('--root',type=Path,required=True);a.add_argument('--out',type=Path,required=True)
     a.add_argument('--rule',type=Path,required=True);a.add_argument('--model',choices=['harmonic','flat'],required=True)
     a.add_argument('--seed',type=int,required=True);a.add_argument('--recipe',type=Path,required=True);a.add_argument('--stop-after',type=int)
+    a.add_argument('--initial-state',type=Path,help='Authenticated, data-only harmonic initializer; never old NUTS tuning')
     args=a.parse_args();signal.signal(signal.SIGTERM,stop_handler);signal.signal(signal.SIGUSR1,stop_handler)
-    Runner(args.root,args.out,args.rule,args.model,args.seed,json.loads(args.recipe.read_text())).run(args.stop_after)
+    Runner(args.root,args.out,args.rule,args.model,args.seed,json.loads(args.recipe.read_text()),args.initial_state).run(args.stop_after)
 
 
 if __name__=='__main__':main()

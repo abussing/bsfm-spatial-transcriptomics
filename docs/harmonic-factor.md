@@ -63,3 +63,35 @@ The read-only profile_target entrypoint times conductivity, FEM forward/adjoint,
 Fourier features and dense Gaussian operations at trusted saved states, with
 geometry caches invalidated. These CPU timings identify acceleration candidates;
 they do not establish a GPU speedup. It never advances or overwrites a chain.
+
+## Optional flat-state initialization
+
+`bsfm.harmonic.initialize` imports a predetermined completed flat checkpoint,
+with exact observation, GPINIT, scoring-index and Fourier-rule hashes. It keeps
+the joint loading/eta/noise/shrinkage/PX state intact and discards NUTS tuning.
+At identity conductivity it first matches the actual flat kernel exactly:
+flat `z=2*s/ell` corresponds to harmonic `A=2/(13*ell) I`. An endpoint outside
+the bounded affine support fails explicitly rather than being silently clipped.
+
+It then optimizes the affine map and conductivity coefficients against each
+factor's existing collapsed conditional. It does not treat estimated eta or a
+flat posterior-mean surface as a noise-free observed paint. Spatial/nugget
+variances stay fixed at the flat endpoint and rho=0 supplies the same proper
+lambda=1 starting penalty used in the earlier single-paint reference fits.
+This is conditional starting-value optimization, not LAML smoothing selection.
+All deep parameters, including rho and both variances, are free again during
+fresh adaptation and Gibbs sampling. Only the start changes; the posterior
+target and transition kernels do not. Optimization is bounded by the recipe,
+with objective gains, residual gradients, exit status and folded triangles
+recorded. Truth is never read to choose an endpoint or an optimized candidate.
+
+`run --initial-state ...` authenticates this NPZ and its sidecar manifest.
+Optional `audit_stages` saves coherent states before/after initialization and
+adaptation and every ten Gibbs sweeps without consuming random numbers.
+`validate_initial` checks exact import, independent restart and input binding.
+`initialization_audit` is a separate truth-only evaluator: it tracks covariance
+recovery, loading patterns and magnitudes, paints, and normalized factor kernels.
+Its truth-replacement counterfactuals use expanded loadings alpha*Lambda to
+avoid PX gauge artifacts. They are not an additive or causal error decomposition.
+The ordinary multi-chain scorer remains responsible for posterior-mean recovery,
+intervals, R-hat, ESS and MCSE. Individual-state audits cannot replace it.
