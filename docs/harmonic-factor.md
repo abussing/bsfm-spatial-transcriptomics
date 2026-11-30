@@ -209,3 +209,15 @@ marginal variance and spatial fraction are shared oracle nuisance controls;
 the optimizer receives no generating warp or recovery objective. Recomposition
 with saved loadings remains a plug-in diagnostic, not calibrated posterior
 inference. Source-objective comparisons validate changes to the nuisance scale.
+
+### Post hoc global-shrinkage comparison
+
+`harmonic.shrinkage_audit` extracts authenticated physical scale quadratics and
+prior-ratio weights from saved states. Raw sampler column identities govern
+cumulative shrinkage; truth alignment is used only for evaluation. Numerical
+post hoc references freeze shapes and never become new full-posterior draws.
+The harmonic pilot calls `sample_delta_tau` with its actual defaults: shapes
+2.1 then 1.5, unit rates, and fixed sharing 0.2. Do not substitute the separate
+3.1 hierarchy or an inferred continuous sharing update when auditing these runs.
+A proposed independent global Gamma prior must be calibrated from the actual
+saved-run settings before recovery scores are considered.
