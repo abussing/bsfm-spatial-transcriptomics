@@ -199,3 +199,13 @@ truth-assisted diagnostics, never fitting steps. Noise is included exactly
 once and held fixed during substitutions. Recorded orbit moves can be inverted
 for descriptive before/after scale traces; this does not identify a causal
 source of NUTS failures. Source manifests bind all saved inputs and analysis.
+
+`bsfm.harmonic.paint_laml` supplies a separate matched paint diagnostic, not a
+new Gibbs method. It ports the authenticated dense collapsed LAML objective
+and candidate/retry/precision rules onto the same canonical harmonic PDE.
+Every input paint gets a fresh affine start and independent LAML smoothing
+selection. Physical F is not standardized or centered. Declared known
+marginal variance and spatial fraction are shared oracle nuisance controls;
+the optimizer receives no generating warp or recovery objective. Recomposition
+with saved loadings remains a plug-in diagnostic, not calibrated posterior
+inference. Source-objective comparisons validate changes to the nuisance scale.
