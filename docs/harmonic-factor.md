@@ -95,3 +95,24 @@ Its truth-replacement counterfactuals use expanded loadings alpha*Lambda to
 avoid PX gauge artifacts. They are not an additive or causal error decomposition.
 The ordinary multi-chain scorer remains responsible for posterior-mean recovery,
 intervals, R-hat, ESS and MCSE. Individual-state audits cannot replace it.
+
+## Read-only factor-basis diagnosis
+
+`bsfm.harmonic.mixing_audit` examines predetermined saved states without changing
+any sampler. In expanded coordinates B=alpha*Lambda and f=eta/alpha, a common
+orthogonal rotation B -> B R, f -> R^T f preserves every fitted value and has
+unit Jacobian. The independent factor GP priors and shrinkage prior generally
+change. Pairwise rotation profiles separate their contributions, compare moving
+only one block, and optionally integrate the local loading precisions exactly.
+A separate precision-system calculation integrates ALL factor paints to evaluate
+the observed-data likelihood at fixed kernels and noise. This is a diagnostic,
+not a replacement for the existing factor-wise collapsed transition.
+
+A tiny independent dense-Gaussian calculation validates the marginal likelihood;
+other gates verify expression invariance, the loading quadratic, reconstruction
+of saved feature covariances, and zero change at the identity. Prespecified
+states, input hashes, source identity, angles and resources live in an external
+run specification. Truth is used only for recovery, label alignment and a
+clearly labeled known-kernel control. Density profiles are conditional on the
+remaining parameters; they do not measure posterior mass or certify a new MCMC
+move. A better truth match alone is never evidence that the sampler should move.
