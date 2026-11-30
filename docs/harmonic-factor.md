@@ -134,3 +134,56 @@ influence. It drops loading and zeta priors only in that evaluator objective;
 it is not a modified sampler, posterior sample, or recommended statistical
 model. Compare its likelihood gain and prior penalties to the posterior-density
 profile; conditional optimization does not establish full posterior bias.
+
+
+## Experimental exact loading/paint orbit augmentation
+
+An opt-in `orbit_updates` recipe appends one pass over every factor pair and
+one scale draw per factor after all collapsed transitions and their paint
+refreshes complete. Other Gibbs kernels, harmonic NUTS, priors, features and
+rewarm rules are unchanged. Local/global loading precisions remain explicit.
+This requires unrestricted zero-mean Gaussian loading columns and full-rank,
+zero-mean Gaussian cell paints; it is not valid as written for constrained
+loadings, centered/reduced-rank paints, or integrated local precisions.
+
+Use B=Lambda*alpha and F=eta/alpha. A common pair rotation B'=BR, F'=R.T F
+preserves every fitted value and has unit Jacobian. With conditional Gaussian
+quadratics its angular log density is a*cos(2t)+b*sin(2t)+constant. Draw twice
+the angle from von Mises and choose the independent equiprobable pi branch.
+A loading/paint scale b'=exp(s)b, f'=exp(-s)f has orbit density proportional to
+exp[-(A*exp(2s)+D*exp(-2s))/2+(m-n)*s]. Here m is the number of free physical
+loadings across types and n is the full paint dimension. Thus exp(2s) has
+GIG((m-n)/2,A,D). This Jacobian is essential. The existing alpha gauge refresh
+leaves B,F unchanged and is distinct. Hyperparameters are fixed inside each
+conditional move, but all ordinary updates remain active between sweeps.
+
+`orbits` uses covariance Cholesky solves and the complete cell-type loading
+precision. No truth, deterministic density maximization, or acceptance tuning
+is involved. Degenerate/nonfinite scale quadratics fail explicitly; the code
+does not clamp them or introduce a fallback distribution. Recompute all
+factor conditional summaries and clear evaluator caches after the block.
+The generative covariance must use the new loadings despite invariant Yhat.
+
+`validate_orbits` checks actual saved-state joint density differences using an
+independent Gaussian calculation, numerical normalizer/detailed-balance
+identities, von Mises branch moments and GIG moments against scalar quadrature.
+`validate_continuation` additionally checks full composite checkpoint/restart,
+physical-state import and inherited tuning with independent fresh RNG streams.
+These are admission gates, not evidence of better covariance inference.
+
+`continue_run` imports only authenticated internal checkpoints into separate
+outputs. Both arms reuse the same parent's complete physical state and frozen
+NUTS tuning; fresh seeds distinguish chains/arms. Its manifest binds input and
+unchanged scientific-module hashes. Original results are not overwritten.
+An explicit sweep milestone permits automatic analysis without consuming the
+whole continuation cap. Full checkpoints can be archived every 50 sweeps in
+addition to the live checkpoint. Recovery policy is unchanged; epoch resets
+remain visible. Continuation output is not certified stationary or merged
+with historical output. The control arm does not consume orbit draws.
+
+References for group augmentation and collapsed-update ordering:
+Hobert & Marchev (2008), https://arxiv.org/abs/0804.0671 ;
+van Dyk & Park (2008), https://www.ma.imperial.ac.uk/~dvandyk/Research/08-jasa-pcg.pdf .
+Distribution conventions:
+https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.geninvgauss.html ;
+https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.vonmises.html .

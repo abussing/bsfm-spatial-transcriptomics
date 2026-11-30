@@ -194,6 +194,19 @@ class Runner:
         for j in self.rng.permutation(self.k):
             self.context(j);st=self.transition(j);self.refresh_eta(j);stats.append(st)
             if s['stage']=='production':s['windows'][j].append((st['acceptance'],st['divergence']))
+        # A fully uncollapsed boundary: every factor's required eta refresh is complete.
+        if self.recipe.get('orbit_updates', False):
+            from .orbits import GaussianOrbits
+            began=time.perf_counter()
+            omega=[t.covariance(q,n)/a**2 for t,q,n,a in
+                   zip(self.targets,s['q'],s['logn'],s['alpha'])]
+            orbit=GaussianOrbits(omega,s['phi'],s['tau'],self.sharing)
+            s['loading'],s['eta'],audit=orbit.update(s['loading'],s['eta'],s['alpha'],self.rng)
+            for j in range(self.k):
+                self.context(j)
+                self.kernels[j].ev.clear()
+            audit['total_seconds']=time.perf_counter()-began
+            self.emit('orbit_update',sweep=s['sweeps']+1,epoch=s['epoch'],**audit)
         s['sweeps']+=1;s['stage_sweeps']+=1
         self.emit('sweep',stage=s['stage'],sweep=s['sweeps'],epoch=s['epoch'],
             seconds=time.perf_counter()-started,joint_eta_seconds=eta_seconds,px=audit,
@@ -249,15 +262,23 @@ class Runner:
         atomic_pickle(self.out/'checkpoint.pkl',dict(identity=self.identity,state=self.state,
             rng=self.rng.bit_generator.state,gauge_rng=self.gauge.bit_generator.state,
             numpy_rng=np.random.get_state(),kernels=[None if k is None else k.save() for k in self.kernels]))
+        if self.recipe.get('archive_checkpoint_every') and self.state['sweeps']>0 and self.state['sweeps']%self.recipe['archive_checkpoint_every']==0:
+            archive=self.out/'checkpoints';archive.mkdir(exist_ok=True)
+            dest=archive/f"sweep-{self.state['sweeps']:06d}-epoch{self.state['epoch']}.pkl"
+            if not dest.exists():
+                import shutil
+                shutil.copy2(self.out/'checkpoint.pkl',dest)
         json_write(self.out/'status.tmp.json',dict(status=status,model=self.model,seed=self.seed,
             **{k:self.state[k] for k in ('stage','factor','adapt_done','sweeps','retained','epoch','rewarms','seconds','checkpoints')}))
         os.replace(self.out/'status.tmp.json',self.out/'status.json')
 
-    def run(self,stop_after=None):
+    def run(self,stop_after=None,stop_at_sweep=None):
         steps=0
         try:
             while not STOP:
                 s=self.state
+                if stop_at_sweep is not None and s['sweeps']>=stop_at_sweep:
+                    self.checkpoint('milestone_complete');return
                 if s['stage']=='production' and s['retained']>=self.recipe['draws']:
                     self.checkpoint('complete');return
                 if s['sweeps']>=self.recipe['maximum_sweeps']:
