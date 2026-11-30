@@ -187,3 +187,15 @@ van Dyk & Park (2008), https://www.ma.imperial.ac.uk/~dvandyk/Research/08-jasa-p
 Distribution conventions:
 https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.geninvgauss.html ;
 https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.vonmises.html .
+
+### Saved-state scale attribution
+
+`bsfm.harmonic.scale_audit` verifies the scorer's covariance object directly,
+reconstructs physical B=Lambda*alpha and F=eta/alpha, and separates matrix
+scale from shape. It reports per-chain, equal-chain, common-suffix and
+leave-one-chain-out covariance means. Direct loading-norm, spatial-fraction
+and kernel substitutions and nonnegative component reweighting are explicitly
+truth-assisted diagnostics, never fitting steps. Noise is included exactly
+once and held fixed during substitutions. Recorded orbit moves can be inverted
+for descriptive before/after scale traces; this does not identify a causal
+source of NUTS failures. Source manifests bind all saved inputs and analysis.
