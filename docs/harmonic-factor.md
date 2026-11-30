@@ -125,3 +125,7 @@ prevent covariance recovery; it does not create posterior samples or replace
 the fitter. Kernels, noise, and global shrinkage are held at the saved state.
 The objective uses expanded loadings and the existing Beta prior in logit-zeta
 coordinates. Analytic gradients are checked by central differences before use.
+A crossed oracle diagnostic can replace kernel shape and spatial fraction
+separately. These controls distinguish the two contributions to normalized
+factor covariance; they cannot be used as fitting starts. Record the observed
+Gaussian likelihood separately from loading and spatial-fraction priors.

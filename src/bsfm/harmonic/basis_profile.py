@@ -97,11 +97,13 @@ def main(spec_path,chain):
     cos=tb.T@b/(np.linalg.norm(tb,axis=0)[:,None]*np.linalg.norm(b,axis=0)[None,:]);_,order=linear_sum_assignment(-abs(cos))
     Roracle=np.empty_like(R);zoracle=np.empty_like(d['zeta'])
     for t,f in enumerate(order):Roracle[f]=truth['kernels'][t];zoracle[f]=truth['zeta'][t]
-    arms=[('fixed_phi',False,False,False),('integrated_phi',False,True,False),
-          ('integrated_phi_free_zeta',True,True,False),('oracle_kernel_integrated_phi',False,True,True)]
+    arms=[('fixed_phi',False,False,False,False),('integrated_phi',False,True,False,False),
+          ('integrated_phi_free_zeta',True,True,False,False),('oracle_kernel_integrated_phi',False,True,True,True),
+          ('oracle_shape_only',False,True,True,False),('oracle_zeta_only',False,True,False,True)]
+    if 'basis_arms' in spec:arms=[a for a in arms if a[0] in spec['basis_arms']]
     records=[];started=time.perf_counter()
-    for name,free,collapse,oracle in arms:
-        r=Roracle if oracle else R;z=zoracle if oracle else d['zeta']
+    for name,free,collapse,oracle_shape,oracle_zeta in arms:
+        r=Roracle if oracle_shape else R;z=zoracle if oracle_zeta else d['zeta']
         target=BasisTarget(Y,ids,d['sigma2'],r,B,d['phi'],d['tau'],z,free,collapse)
         x=np.r_[np.eye(k).ravel(),logit(z)] if free else np.eye(k).ravel()
         startvalue=target.value_gradient(x)[0]
@@ -112,7 +114,11 @@ def main(spec_path,chain):
         q0=z[:,None,None]*r+(1-z)[:,None,None]*np.eye(Y.shape[1])
         basecov=bank_covariance(B,q0[:,cells][:,:,cells],d['sigma2'],ids,cells,genes)
         C=bank_covariance(bb,qq[:,cells][:,:,cells],d['sigma2'],ids,cells,genes)
+        ml_start=MarginalPaints(Y,ids,d['sigma2'],q0).value(B)
+        ml_end=MarginalPaints(Y,ids,d['sigma2'],qq).value(bb)
+        ml_truth=MarginalPaints(Y,ids,d['sigma2'],Qt).value(trueB)
         records.append(dict(arm=name,chain=chain,calls=target.calls,iterations=opt.nit,success=bool(opt.success),message=str(opt.message),
+            observed_log_likelihood_start=ml_start,observed_log_likelihood_candidate=ml_end,truth_log_likelihood=ml_truth,
             density_gain=float(startvalue-opt.fun),gradient_max=float(np.max(abs(opt.jac))),
             base_recovery=recovery(basecov,T),candidate_recovery=recovery(C,T),A=A,zeta_start=z,zeta_end=zz,
             norm_ratio_start=np.linalg.norm(B.reshape(-1,k),axis=0)/np.linalg.norm(tb[:,np.argsort(order)],axis=0),
