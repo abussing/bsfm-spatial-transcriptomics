@@ -66,8 +66,9 @@ class Runner:
             for j,kstate in enumerate(old['kernels']):
                 if kstate is None:self.kernels.append(None);continue
                 self.context(j)
-                ker=Kernel(self.targets[j],self.state['q'][j],self.seed+100+j,self.state['kernel_tune'][j])
+                ker=Kernel(self.targets[j],kstate['initial_q'],kstate['seed'],kstate['tune'],depth=self.recipe['depth'])
                 ker.restore(kstate);self.kernels.append(ker)
+            np.random.set_state(old['numpy_rng'])
             self.emit('resume',stage=self.state['stage'],sweeps=self.state['sweeps'])
         else:
             np.random.seed(seed);self.rng=np.random.default_rng(seed+1);self.gauge=np.random.default_rng(seed+2)

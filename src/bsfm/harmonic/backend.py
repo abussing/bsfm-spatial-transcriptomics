@@ -38,6 +38,7 @@ class Logp(Op):
 
 class Kernel:
     def __init__(self, target, q, seed, tune, depth=8):
+        self.initial_q, self.seed, self.tune = np.asarray(q).copy(), int(seed), int(tune)
         self.ev = Evaluator(target)
         with pm.Model() as model:
             variable = pm.Flat('q', shape=len(q), initval=q, transform=None, default_transform=None)
@@ -72,5 +73,6 @@ class Kernel:
             evaluations=self.ev.target.calls-calls, seconds=time.perf_counter()-start,
             movement=float(np.linalg.norm(point['q']-q)))
 
-    def save(self): return self.step.sampling_state
-    def restore(self, state): self.step.sampling_state = state; self.ev.clear()
+    def save(self):
+        return dict(initial_q=self.initial_q,seed=self.seed,tune=self.tune,state=self.step.sampling_state)
+    def restore(self, state): self.step.sampling_state = state['state']; self.ev.clear()
