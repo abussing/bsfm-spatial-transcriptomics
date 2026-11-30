@@ -19,18 +19,6 @@ def radial(r):
     return r*r*np.log(np.maximum(r,1e-300))/(8*np.pi)
 
 class BasePDE:
-    def __init__(self,s,step=.075,k=K):
-        self.s=s;self.step=step;self.p,self.dt,self.tri,self.ni,self.G,self.area=mesh(step);self.cent=self.p[self.tri].mean(axis=1)
-        n=len(self.p);t=self.tri
-        self.ii=np.repeat(t,3,axis=1).ravel();self.jj=np.tile(t,(1,3)).ravel()
-        ix=self.dt.find_simplex(s);assert np.all(ix>=0);tf=self.dt.transform[ix];w=np.einsum('nij,nj->ni',tf[:,:2],s-tf[:,2]);w=np.c_[w,1-w.sum(axis=1)];self.P=csr_matrix((w.ravel(),(np.repeat(np.arange(len(s)),3),self.tri[ix].ravel())),shape=(len(s),n))
-        # Same Wood-style radial TPS construction as earlier pilots, including
-        # proper shrinkage of the two linear conductivity modes; omit constants.
-        # Reference square independent of the paint and mesh size.
-        self.bs=Basis(grid(25)*1.4,k);self.q=k-1
-        def design(x): return np.c_[np.sqrt(12)*x/1.4,self.bs.eval(x)*np.sqrt(self.bs.pen.min()/self.bs.pen)]
-        ref=design(grid(25));self.norm=np.sqrt(np.mean(np.sum(ref**2,axis=1)));self.B=design(self.cent)/self.norm
-        self.obs_tri=ix
     def tensors(self,b,deriv=False):
         # Smooth bounded raw coefficient map, then smooth pointwise cap of log H eigenvalues.
         beta=b.reshape(2,self.q);c=np.sqrt(1+np.sum(beta*beta)/COEFCAP**2);raw=self.B@(beta/c).T
@@ -54,11 +42,6 @@ class BasePDE:
     def geom(self,W):
         J=self.jac(W);sv=np.linalg.svd(J,compute_uv=False);mask=np.max(np.abs(self.cent),axis=1)<=.5
         return dict(min_det=float(np.linalg.det(J).min()),flips=int(np.sum(np.linalg.det(J)<=0)),min_sv=float(sv[:,1].min()),max_sv=float(sv[:,0].max()),tissue_min_sv=float(sv[mask,1].min()),tissue_max_sv=float(sv[mask,0].max()),tissue_p01_sv=float(np.quantile(sv[mask,1],.01)),tissue_p99_sv=float(np.quantile(sv[mask,0],.99)))
-    def nonstat(self,W,ell=3.):
-        s=self.s;z=self.P@W;scale=(int(np.sqrt(len(s)))-1)/ell;C=cov(z*scale);J=self.jac(W)[self.obs_tri];D=s[None,:,:]-s[:,None,:];D=np.einsum('nij,nkj->nki',J,D);Ca=(1-NUG)*np.exp(-.5*scale**2*np.sum(D*D,axis=2));Ca.flat[::len(s)+1]+=NUG
-        A=np.linalg.lstsq(np.c_[np.ones(len(s)),s],z,rcond=None)[0];Caff=cov(np.c_[np.ones(len(s)),s]@A*scale)
-        return dict(nonaffine_cov=float(np.linalg.norm(C-Caff)/np.linalg.norm(C)),local_linear_cov=float(np.linalg.norm(C-Ca)/np.linalg.norm(C)))
-
 
 def hexpoints(R,N):
     ij=np.array([(i,j) for i in range(-N,N+1) for j in range(-N,N+1) if max(abs(i),abs(j),abs(i+j))<=N]);p=R/N*np.c_[ij[:,0]+ij[:,1]/2,np.sqrt(3)/2*ij[:,1]];inside=np.max(np.abs(np.c_[ij,ij.sum(axis=1)]),axis=1)<N;return p,inside
