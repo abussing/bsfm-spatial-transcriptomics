@@ -1,0 +1,1 @@
+"""Experimental harmonic factor-model extension; see docs/harmonic-factor.md."""
