@@ -171,18 +171,17 @@ def make_report(out,result,rows,decomps):
         axes[-1,i].set_xlabel('Modes sorted by increasing fitted eigenvalue')
     fig.suptitle('Energy in the fitted covariance eigenbasis; mode numbers are not matched across covariances')
     save(fig,'eigen-energy')
-    fig,axes=plt.subplots(4,3,figsize=(11,13))
+    fig=plt.figure(figsize=(12,14))
+    gs=fig.add_gridspec(4,4,width_ratios=[1,1,1,.045])
+    axes=np.array([[fig.add_subplot(gs[j,col]) for col in range(3)] for j in range(4)])
     for j in range(4):
         a=load(out/f'paints-chain-{j}.npz');lim=max(np.max(abs(a[k])) for k in ['true','actual','restored']);s=a['locations']
         for col,name in enumerate(['true','actual','restored']):
             ax=axes[j,col];im=ax.scatter(s[:,0],s[:,1],c=a[name],s=11,cmap='RdBu_r',vmin=-lim,vmax=lim)
             ax.set_aspect('equal');ax.set_xticks([]);ax.set_yticks([]);ax.set_title(f'{name}; norm {np.linalg.norm(a[name]):.2f}')
-        axes[j,0].set_ylabel(f'Endpoint {j}');fig.colorbar(im,ax=axes[j,:],shrink=.75,pad=.02)
+        axes[j,0].set_ylabel(f'Endpoint {j}');fig.colorbar(im,cax=fig.add_subplot(gs[j,3]))
     fig.suptitle('Full physical factor paint, including factor nugget; no centering or standardization')
-    # colorbar axes use explicit subplots adjustment rather than tight_layout.
-    fig.subplots_adjust(top=.94,hspace=.26,wspace=.12,right=.86)
-    for ext in ['png','pdf']:fig.savefig(figdir/('paints.'+ext),dpi=160,bbox_inches='tight')
-    plt.close(fig)
+    save(fig,'paints')
     def table(rs,heads):return '<table><tr>'+''.join('<th>'+html.escape(str(x))+'</th>' for x in heads)+'</tr>'+''.join('<tr>'+''.join('<td>'+html.escape(str(x))+'</td>' for x in row)+'</tr>' for row in rs)+'</table>'
     doc='<!doctype html><meta charset="utf-8"><title>Paint covariance energy audit</title><style>body{font:16px/1.5 system-ui;max-width:1350px;margin:30px auto;padding:0 20px;color:#243546}table{border-collapse:collapse;width:100%}td,th{padding:7px;border-bottom:1px solid #ddd;text-align:right}img{max-width:100%}pre{white-space:pre-wrap}details{margin:20px 0}</style><h1>Why does the fitted GP resist the scale correction?</h1>'
     doc+='<p>Four saved sweep-200 treatment endpoints; aligned factor 2. This is a fixed-state compatibility audit, with no new fitting or sampling. Actual fitted covariance uses 784 features. The generating covariance is dense unit-SE with 10<sup>−12</sup> smooth-field jitter before adding the factor nugget.</p>'
