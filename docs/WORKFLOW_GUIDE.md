@@ -391,3 +391,9 @@ Imported simulation benchmarks use the separately authenticated
 It retains saved loading/factor seeds without claiming a new GPINIT fit, preserves
 supplied normalized geometry, and pins the fitted feature rule separately from
 simulation truth. It does not supply scientific warmup or recovery defaults.
+
+
+The opt-in [harmonic factor extension](harmonic-factor.md) preserves the canonical
+Gaussian/conjugate/PX components while replacing the GP warp with the authenticated
+harmonic conductivity construction. Its numerical admission and restart checks
+are separate from scientific recovery evidence; it is not a production default.
