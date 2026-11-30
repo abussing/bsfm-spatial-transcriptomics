@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import numpy as np
 from scipy.spatial.distance import cdist
+from scipy.optimize import linear_sum_assignment
 from .prepare import json_write
 
 
@@ -42,7 +43,8 @@ def score(root,runs,out):
     records=[];pictures={};tracebanks={}
     for model in ('harmonic','flat'):
         mean=np.zeros_like(T);mean_exact=np.zeros_like(T);mean_latent=np.zeros_like(T)
-        count=0;intervals=[];chaintraces=[];chains=[];flips=0
+        count=0;intervals=[];chaintraces=[];chains=[];flips=0;matched=[]
+        trueB=(truth['loading']*truth['alpha']).reshape(-1,len(truth['alpha']))
         for folder in sorted(runs.glob(model+'-*')):
             status_path=folder/'status.json'
             if not status_path.exists():continue
@@ -58,6 +60,18 @@ def score(root,runs,out):
                     values=C[ii,jj];intervals.append(values)
                     traces.append(np.r_[values[:64],np.trace(C),np.linalg.norm(C),np.mean(C[:len(C)//2,len(C)//2:]**2)])
                     flips+=int(np.any(d['triangle_flips']>0))
+                    # Sign/permutation matching is evaluation only, never a
+                    # constraint or start supplied to the sampler.
+                    fitB=(d['loading']*d['alpha']).reshape(trueB.shape)
+                    cos=trueB.T@fitB/(np.linalg.norm(trueB,axis=0)[:,None]*np.linalg.norm(fitB,axis=0)[None,:])
+                    rows,cols=linear_sum_assignment(-abs(cos))
+                    factor_rows=[]
+                    for r,c in zip(rows,cols):
+                        Dt=cdist(truth['warped'][r,cells],truth['warped'][r,cells])
+                        Df=cdist(d['warped'][c,cells],d['warped'][c,cells])
+                        paint=np.corrcoef(truth['eta'][r],d['eta'][c])[0,1]*np.sign(cos[r,c])
+                        factor_rows.append([abs(cos[r,c]),paint,np.linalg.norm(Df-Dt)/np.linalg.norm(Dt)])
+                    matched.append(factor_rows)
             if traces:chaintraces.append(np.array(traces));chains.append(dict(name=folder.name,draws=len(traces),**status))
         if not count:
             records.append(dict(model=model,status='no frozen-epoch draws yet'));continue
@@ -70,6 +84,10 @@ def score(root,runs,out):
             coverage_scope='one simulated data set, 1024 correlated entries; not repeated-data calibration',
             median_interval_width=float(np.median(hi-lo)),draws_with_folded_triangles=flips,
             total_seconds=sum(x['seconds'] for x in chains),rewarm_count=sum(x['rewarms'] for x in chains))
+        record['matched_factor_recovery']=dict(
+            interpretation='Secondary, sign/permutation-matched diagnostics; covariance remains primary.',
+            columns=['loading_cosine','paint_correlation','warped_distance_relative_frobenius'],
+            median_by_true_factor=np.median(matched,axis=0).tolist())
         m=min(map(len,chaintraces))
         if len(chaintraces)>=2 and m>=20:
             import arviz as az

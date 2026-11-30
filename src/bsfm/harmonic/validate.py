@@ -81,15 +81,16 @@ def numerical(rule, out, reference):
 def restart(root,rule,out,recipe):
     from .run import Runner
     a=out/'uninterrupted';b=out/'resumed'
-    r=Runner(root,a,rule,'harmonic',171,recipe);r.run(stop_after=9)
-    r=Runner(root,b,rule,'harmonic',171,recipe);r.run(stop_after=4)
-    r=Runner(root,b,rule,'harmonic',171,recipe);r.run(stop_after=5)
+    r=Runner(root,a,rule,'harmonic',171,recipe);r.run(stop_after=36)
+    r=Runner(root,b,rule,'harmonic',171,recipe);r.run(stop_after=17)
+    r=Runner(root,b,rule,'harmonic',171,recipe);r.run(stop_after=19)
     import pickle
     x=pickle.loads((a/'checkpoint.pkl').read_bytes());y=pickle.loads((b/'checkpoint.pkl').read_bytes())
     keys=['loading','eta','alpha','zeta','sigma2','phi','delta','tau','q','logn']
     for key in keys:np.testing.assert_array_equal(x['state'][key],y['state'][key],err_msg=key)
     assert x['rng']==y['rng'] and x['gauge_rng']==y['gauge_rng']
-    json_write(out/'restart.json',dict(status='passed',exact_state_arrays=keys,matched_transitions=9))
+    json_write(out/'restart.json',dict(status='passed',exact_state_arrays=keys,matched_transitions=36,
+        scope='provisional warmup, full Gibbs sweep, process restart, settling, final warmup, retained Gibbs'))
 
 
 if __name__=='__main__':
