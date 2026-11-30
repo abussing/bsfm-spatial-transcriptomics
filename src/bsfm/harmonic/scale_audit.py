@@ -245,7 +245,8 @@ def aggregate(spec):
             a=load(root/'chains'/arm/f'chain-{j}'/'traces.npz');t=a['timeline'];t=t[t[:,3]==1]
             for col,(ix,title) in enumerate([(5,'Physical loading norm / truth'),(6,'Physical paint norm / realized truth'),(8,'Factor-2 covariance norm / truth')]):
                 ax=axes[j,col];ax.plot(t[:,0],t[:,ix],style,color=color,lw=1,label=arm)
-                div=t[:,14]>0;ax.scatter(t[div,0],t[div,ix],marker='x',color=color,s=25)
+                div=t[:,list(a['timeline_columns']).index('divergences')]>0
+                ax.scatter(t[div,0],t[div,ix],marker='x',color=color,s=25)
                 ax.axhline(1,color='black',lw=.5)
                 if j==0:ax.set_title(title)
                 if col==0:ax.set_ylabel(f'Chain {j}')
@@ -270,6 +271,49 @@ def aggregate(spec):
     fig.tight_layout()
     for ext in ('png','pdf'):fig.savefig(out/f'physical-loading-scales.{ext}',dpi=160)
     plt.close(fig)
+    # Use named columns for telemetry: divergence count and integration effort
+    # are adjacent but have very different meanings.
+    for arm in ('control','orbits'):
+        fig,axes=plt.subplots(4,3,figsize=(13,11),sharex=True)
+        for j in range(4):
+            a=load(root/'chains'/arm/f'chain-{j}'/'traces.npz')
+            cols=list(a['timeline_columns']);pc=list(a['physical_columns'])
+            for k in range(4):
+                t=a['timeline'];t=t[t[:,cols.index('true_factor')]==k]
+                p=a['physical'];p=p[p[:,pc.index('true_factor')]==k]
+                sw=np.unique(p[:,pc.index('sweep')])
+                sv=[sum(p[p[:,pc.index('sweep')]==s,pc.index('spatial_gene_variance_sum')]) for s in sw]
+                nv=[sum(p[p[:,pc.index('sweep')]==s,pc.index('independent_gene_variance_sum')]) for s in sw]
+                axes[j,0].plot(t[:,0],t[:,cols.index('zeta')],label=f'Factor {k+1}')
+                axes[j,1].plot(sw,sv,label=f'Factor {k+1} spatial')
+                axes[j,1].plot(sw,nv,ls='--',color=axes[j,1].lines[-1].get_color())
+                axes[j,2].plot(t[:,0],t[:,cols.index('leapfrogs')])
+                div=t[:,cols.index('divergences')]>0
+                axes[j,2].scatter(t[div,0],t[div,cols.index('leapfrogs')],marker='x',s=30,color=axes[j,2].lines[-1].get_color())
+            for ax in axes[j]:
+                for v in records[arm][j]['rewarm_events']:ax.axvline(v['sweep'],color='purple',ls=':')
+                if j==3:ax.set_xlabel('Sweep')
+            axes[j,0].set_ylabel(f'Chain {j}');axes[j,0].set_ylim(0,1)
+        for ax,title in zip(axes[0],['Spatial fraction','Gene variance: spatial solid, nugget dashed','Leapfrogs; crosses = divergences']):ax.set_title(title)
+        axes[0,0].legend(fontsize=8);fig.suptitle(arm+': physical variance and integration telemetry (all saved epochs)');fig.tight_layout()
+        for ext in ('png','pdf'):fig.savefig(out/f'{arm}-variance-telemetry.{ext}',dpi=150)
+        plt.close(fig)
+    fig,axes=plt.subplots(4,2,figsize=(12,10),sharex=True)
+    for j in range(4):
+        a=load(root/'chains/orbits'/f'chain-{j}'/'traces.npz');cols=list(a['timeline_columns'])
+        t=a['timeline'];t=t[t[:,cols.index('true_factor')]==1]
+        for name,label,style in [('pre_orbit_Bnorm_ratio','Before orbit','--'),('after_rotation_Bnorm_ratio','After rotation',':'),('post_orbit_Bnorm_ratio','After scale','-')]:
+            axes[j,0].plot(t[:,0],t[:,cols.index(name)],style,lw=1,label=label)
+        axes[j,0].axhline(1,color='black',lw=.5);axes[j,0].set_ylabel(f'Chain {j}: B norm / truth')
+        axes[j,1].plot(t[:,0],t[:,cols.index('log_scale')],lw=.8)
+        axes[j,1].axhline(0,color='black',lw=.5)
+        for ax in axes[j]:
+            for v in records['orbits'][j]['rewarm_events']:ax.axvline(v['sweep'],color='purple',ls=':')
+            if j==3:ax.set_xlabel('Sweep')
+    axes[0,0].legend();axes[0,0].set_title('Factor 2: within-sweep physical loading changes');axes[0,1].set_title('Recorded scale move: log(B multiplier)')
+    fig.tight_layout()
+    for ext in ('png','pdf'):fig.savefig(out/f'factor2-orbit-changes.{ext}',dpi=150)
+    plt.close(fig)
     def table(rows,headers):
         return '<table><tr>'+''.join('<th>'+html.escape(str(v))+'</th>' for v in headers)+'</tr>'+''.join('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in row)+'</tr>' for row in rows)+'</table>'
     doc='<!doctype html><meta charset="utf-8"><title>Locate the harmonic factor scale error</title><style>body{font:16px/1.5 system-ui;max-width:1250px;margin:32px auto;padding:0 20px;color:#203445}img{width:100%}table{border-collapse:collapse;width:100%}td,th{padding:7px;border-bottom:1px solid #ccd}pre{white-space:pre-wrap;overflow-wrap:anywhere}.warn{background:#fff2d9;padding:14px}</style><h1>Saved-state covariance scale audit</h1>'
@@ -293,6 +337,7 @@ def aggregate(spec):
         for k,a in enumerate(v['windows']['original_draw_weighted']['factors']):rows.append([arm,k+1,*[f'{a[key]:.6f}' for key in ('norm_ratio','relative_frobenius','covariance_cosine','optimal_scalar','oracle_rescaled_error')]])
     doc+=table(rows,['Arm','Factor','Norm ratio','Error','Cosine','Oracle scalar','Rescaled error'])
     doc+='<h2>Physical scales and timing</h2><img src="physical-loading-scales.png"><img src="factor2-traces.png">'
+    doc+='<img src="factor2-orbit-changes.png"><img src="control-variance-telemetry.png"><img src="orbits-variance-telemetry.png">'
     doc+='<p>Raw per-draw, per-type scale tables and inverse-orbit traces are linked below. Physical paint is eta/alpha, including its nugget; no empirical-variance normalization is performed.</p>'
     for arm in ('control','orbits'):
         for j in range(4):doc+=f'<p>{arm} chain {j}: <a href="../chains/{arm}/chain-{j}/physical-scales.csv">scale CSV</a> · <a href="../chains/{arm}/chain-{j}/results.json">summaries, events and endpoint substitutions</a></p>'
