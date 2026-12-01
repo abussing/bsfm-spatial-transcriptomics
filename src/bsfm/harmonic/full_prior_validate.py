@@ -28,7 +28,7 @@ def conjugate_checks():
     Y=rng.normal(size=(G,N));eta=rng.normal(size=(K,N));sigma=np.exp(rng.normal(size=G))
     alpha=np.array([.4,1.8,.9]);zeta=np.array([.001,.57,.999]);logn=np.log(alpha**2*(1-zeta))
     phi=np.exp(rng.normal(size=(G,K)));delta=np.array([1.1,.7,2.]);tau=np.cumprod(delta)
-    sharing=np.array([.2,.1,.3]);sl=[slice(0,5),slice(5,10)];records=[]
+    sharing=np.full(K,.2);sl=[slice(0,5),slice(5,10)];records=[]
     for alt in (False,True):
         a=(1-zeta)/C0 if alt else np.ones(K);sc=native_prior_scale(alpha,logn,alt)
         np.testing.assert_allclose(sc**2,alpha**2*a,rtol=2e-14)

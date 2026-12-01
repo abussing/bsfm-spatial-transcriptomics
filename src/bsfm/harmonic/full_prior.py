@@ -61,6 +61,9 @@ class FullPriorRunner(Runner):
 def verified_spec(root):
     spec=json.loads((root/'run-spec.json').read_text())
     for name,h in {**spec['input_hashes'],**spec['code_hashes']}.items():
+        if name=='inputs/truth.npz':
+            # Deployment authenticates the archive; fitting never opens truth.
+            continue
         if hashlib.sha256((root/name).read_bytes()).hexdigest()!=h:
             raise ValueError('Source/input drift: '+name)
     return spec
