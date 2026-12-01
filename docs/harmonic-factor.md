@@ -457,3 +457,38 @@ production evaluator logs folds but does not impose a determinant rejection.
 The diagnostic must not silently add a new support restriction or promote a
 folded path to a nonfolding example.
 
+
+### Frozen conditional exploration across starts and tuning policies
+
+`harmonic.frozen_geometry` uses the unchanged `FactorTarget` and `backend.Kernel`
+for a bounded start-by-tuning experiment. The external manifest fixes the
+recipient, complete native initial vectors, expected audited target values,
+authenticated saved spline basis, independent seeds, transition count and wall
+budget. It restores the basis arrays without running its eigenspace constructor.
+The released coordinates are log spatial variance, log smoothing precision,
+three unconstrained affine coordinates and 20 fixed-basis coefficients. All
+conditioning variables and the separate nugget variance remain fixed. This is
+not a full Gibbs run or a replacement prior.
+
+The inherited arm restores the actual checkpoint's PyMC sampling state and
+reseeds both trajectory and momentum generators, checking that the full metric
+and frozen step remain unchanged. Production uses `QuadPotentialFullAdapt`;
+its `_cov` is inverse mass (velocity is `_cov @ momentum`). The fresh arm uses
+the original adapt_full lifecycle, independently per chain, and freezes before
+retention. Both use the existing integrator, target acceptance and depth cap.
+The zero-transition gate authenticates targets, gradients, starts and settings.
+All initial transitions, energy telemetry and native draws are preserved.
+Failures preserve partial evidence and do not trigger replacements or retuning.
+
+`harmonic.frozen_geometry_score` compares the four chains within each tuning
+arm with rank Rhat, bulk/tail ESS and MCSE; arms are never pooled. It distinguishes
+native-coordinate mixing from covariance-relevant mixing and shows trajectories
+from iteration zero. A fixed correlation projection is unbounded and is not a
+probability. Scientific recovery is evaluation only and is not a stopping rule.
+Covariance means use the joint draw average of spatial variance times R, then
+add the unchanged nugget, other factor contributions and observation noise.
+RFrob of the mean and mean RFrob are separate. Entry and delta-method MCSE
+describe finite Monte Carlo uncertainty conditional on attained exploration;
+they do not cover missing modes or statistical bias. A same-algorithm finite
+comparison is not an independently certified posterior reference.
+
