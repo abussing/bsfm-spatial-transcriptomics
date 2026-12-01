@@ -278,3 +278,76 @@ use the reconstructed coefficients. A saved vertex warp can still support a
 fixed-geometry diagnostic after checking mesh interpolation, exterior boundary,
 affine coordinates and saved correlation. Record the replay discrepancy; this
 does not validate restarting a sampler from those coefficient coordinates.
+
+### Joint expression likelihood and physical-power profiles
+
+`power_likelihood.JointPowerLikelihood` conditions on loading directions, gene
+noise and correlations, and integrates all latent paints jointly. It is a
+deterministic diagnostic, not a production transition. For each raw factor let
+`B=Lambda*alpha`, `r=||B||` (all types and genes together), `D=B/r`,
+`S=r^2*zeta=||Lambda||^2*v_s`, `N=r^2*(1-zeta)=||Lambda||^2*v_n`.
+Only these two powers per factor vary; type-specific relative magnitudes remain
+in D. Original ordering defines the hierarchy. Truth alignment is only labeling.
+The correlation supplied to this routine is exactly the inference correlation;
+any original smooth-draw diagonal addition belongs inside R, multiplied by S.
+
+For cell i, A_i is its type's gene-by-factor D, U_i=A_i' D_e^-1 A_i,
+b_i=A_i' D_e^-1 y_i and t_i=U_i^-1 b_i. This requires full column rank of each
+type's noise-weighted loading matrix; Cholesky fails explicitly otherwise.
+In factor-major order, Q=blockdiag_k(S_k R_k+N_k I), V=Q+U^-1, where U is
+cell-block diagonal (reordered into factor-major order). Exactly:
+
+  log|C_Y| = log|D_e| + log|U| + log|V|,
+  y'C_Y^-1y = y'D_e^-1y - sum_i b_i'U_i^-1b_i + t'V^-1t.
+
+Every off-diagonal U_i[k,l] is retained. A fixed orthogonal eigendecomposition
+of each R makes changes in Q diagonal, without removing or clipping any modes.
+Analytic derivatives and expected information follow from this reduced system.
+Rank/conditioning of information must be reported, never hidden by regularization.
+`mixing_audit.MarginalPaints` supplies an independent latent-precision reference.
+Observation-space dense checks on explicit subsets, full-dimensional determinant
+and observation-solve checks, and finite differences test the new implementation.
+No sum of single-factor conditional likelihoods equals this marginal target.
+
+#### Induced prior with paints integrated out
+
+Fix sphere directions D_k and geometry/noise/sharing; integrate F, the auxiliary
+alpha, all local phi and global delta precisions. B=rD has Lebesgue polar volume
+r^(m-1)dr dOmega_D, m=C*G. In rho=log r it contributes r^m d rho. The physical
+prior B_gk|phi,tau is Gaussian H/(phi_gk*tau_k), H=(1-sharing)I+sharing*11'.
+The original Lambda prior includes alpha^m and the Jacobian Lambda=B/alpha
+cancels it. Eta=alpha F cancels the Gaussian paint scale determinant. Therefore
+the independent proper expansion-scale prior integrates to one; no log-alpha
+penalty remains on these physical coordinates. F's normalized Gaussian density
+is integrated into the data likelihood, leaving no frozen-paint energy or r^-n
+volume factor.
+
+Let q_gk=D_gk' H^-1 D_gk, phi~Gamma(a_phi,b_phi), tau_k=prod_{j<=k}delta_j.
+After analytic phi integration, the B density at rD, up to constants, is
+
+  product_k tau_k^(m/2) product_g
+       [b_phi + .5*tau_k*r_k^2*q_gk]^[-(a_phi+C/2)].
+
+For x=log S,y=log N: r^2=S+N, zeta=S/(S+N), and
+|d(rho,zeta)/d(x,y)|=.5*zeta*(1-zeta). Thus the induced density with respect
+to product_k dlog S_k dlog N_k, conditional on directions, is proportional to
+
+  integral p(delta) product_k {
+    (S_k+N_k)^(m/2) * .5*zeta_k^a_zeta*(1-zeta_k)^b_zeta
+    * tau_k^(m/2) * product_g
+      [b_phi+.5*tau_k*(S_k+N_k)*q_gk]^[-(a_phi+C/2)] } ddelta.
+
+The direction-normalization constant is independent of powers within an endpoint.
+It cannot be dropped when comparing direction sets as posterior evidence.
+`induced_log_prior` uses the already verified cumulative-precision message
+quadrature in T=log tau, including the Gamma log-coordinate Jacobians. All
+powers are fixed for this integration. Old frozen-orbit incoming messages W
+cannot be reused: they included other fixed expression products and paint laws.
+The Gaussian/phi algebra, radial-volume exponent and the MGP message engine
+transfer; the old emissions and incoming functions do not.
+
+Evaluation of this density along likelihood-profile nuisance solutions is not
+a profile of likelihood plus prior, a marginal posterior or a probability mass.
+Numerical domain expansion and refinement are required before interpreting it.
+Full refits or a new posterior-integration campaign are outside this diagnostic.
+
