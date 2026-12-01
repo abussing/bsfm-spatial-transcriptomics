@@ -414,3 +414,46 @@ is conditional on the fixed learned directions/geometry/noise and concerns one
 dataset. Weighted quadrature nodes are not MCMC draws or independent posterior
 samples. A favorable counterfactual does not authorize production adoption.
 
+
+### Saved-state native geometry diagnostics
+
+`harmonic.native_auth` reconstructs saved states through the unchanged forward
+evaluator and records kernel, cell-warp and mesh-determinant errors. Numerical
+TPS eigenspaces can change orientation across BLAS implementations/CPU kernels.
+The basis must therefore be authenticated against the saved geometry, not merely
+rebuilt with the same source. The diagnostic freezes the authenticated basis
+arrays; it does not fit an inverse warp or change production code.
+
+`harmonic.native_audit` compares factorwise-collapsed and all-paint-marginal
+Gaussian evidence with raw loadings, gene noise, other paints and shrinkage
+precisions fixed. Its all-paint reduction first projects gene observations into
+the full-rank loading sufficient statistic, then takes an exact Schur complement
+over the other fields. The resulting factor observation has a dense noise
+covariance. Independent latent-precision likelihoods and posterior moments check
+this reduction. End-of-sweep states define valid constructed conditionals, not
+replays of unrecorded intermediate transitions.
+
+The original harmonic target uses fixed spline coefficients beta, log smoothing
+rho, three unconstrained bounded affine coordinates, and log spatial variance;
+log nugget variance is updated separately. Smoothing changes the coefficient
+prior, not the forward warp map. There is no rho-dependent rewhitening here.
+Prior terms come directly from `FactorTarget.prior`; the integrated eight-power
+prior from the separate diagnostic is not a substitute for this conditional.
+
+The normalized fixed-basis coefficient density integrates the original hierarchy
+beta | rho ~ N(0, exp(-rho) I), rho ~ N(0,4), with respect to d rho and reports a
+density with respect to d beta. The 20-dimensional normalization is retained.
+The bounded coefficient and conductivity transformations remain inside the
+forward map; beta is the parameter carrying the original Gaussian prior, so no
+extra transformation Jacobian is inserted. Affine tanh Jacobians are separate.
+
+Finite native paths and scalar spatial-power profiles are diagnostics, not
+geometry optimizations. Candidate/direction selection must not use recovery
+truth. Gaussian score variability uses exact moments under the joint latent
+posterior, not additional simulation. Score SD units are descriptive. A useful
+point, an uphill derivative or a barrier on one path is not a posterior-mass or
+global-mixing result. Fold counts are reported explicitly: the current cap-2
+production evaluator logs folds but does not impose a determinant rejection.
+The diagnostic must not silently add a new support restriction or promote a
+folded path to a nonfolding example.
+
