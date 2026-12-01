@@ -159,8 +159,8 @@ def analyze(root, runs_override=None, output=None):
         if all('rfrob_delta_method_mcse' in r for r in (o,a)):
             comparison['independent_arm_difference_mcse']=math.hypot(o['rfrob_delta_method_mcse'],a['rfrob_delta_method_mcse'])
     report=dict(source_commit=spec['source_commit'],results=records,comparison=comparison,failures=failures,
-                scope='Same observed dataset; model-wide prior change; four independently adapted paired-start chains per arm. No generalization claim.',
-                truth_policy='Alignment/scoring only. All scientific draws use the final retention epoch; earlier epochs are preserved.',
+                scope=spec.get('scoring_scope','Same observed dataset; model-wide prior change; four independently adapted paired-start chains per arm. No generalization claim.'),
+                truth_policy=spec.get('truth_policy','Alignment/scoring only. All scientific draws use the final retention epoch; earlier epochs are preserved.'),
                 budget_policy='Fixed predeclared schedule and resource ceiling. No recovery-based extension.')
     json_write(out/'comparison.json',report)
     with (out/'comparison.csv').open('w',newline='') as f:

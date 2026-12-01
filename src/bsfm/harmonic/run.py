@@ -37,6 +37,13 @@ def atomic_pickle(path, value):
 class Runner:
     target_type = FactorTarget
 
+    def prepare_state(self, resuming):
+        """Optional fixed-coordinate contract, before kernels or audit saves."""
+        pass
+
+    def make_kernel(self, j, q, seed, tune):
+        return Kernel(self.targets[j], q, seed, tune, depth=self.recipe['depth'])
+
     def make_pde(self):
         return PDE(self.data['slocs'],k=11)
 
@@ -77,13 +84,14 @@ class Runner:
             old=pickle.loads(checkpoint.read_bytes())
             if old['identity']!=self.identity: raise ValueError('Resume source/input/recipe drift')
             self.state=old['state'];self.rng=np.random.default_rng();self.rng.bit_generator.state=old['rng']
+            self.prepare_state(resuming=True)
             self.gauge=np.random.default_rng();self.gauge.bit_generator.state=old['gauge_rng']
             np.random.set_state(old['numpy_rng'])
             self.kernels=[]
             for j,kstate in enumerate(old['kernels']):
                 if kstate is None:self.kernels.append(None);continue
                 self.context(j)
-                ker=Kernel(self.targets[j],kstate['initial_q'],kstate['seed'],kstate['tune'],depth=self.recipe['depth'])
+                ker=self.make_kernel(j,kstate['initial_q'],kstate['seed'],kstate['tune'])
                 ker.restore(kstate);self.kernels.append(ker)
             np.random.set_state(old['numpy_rng'])
             self.emit('resume',stage=self.state['stage'],sweeps=self.state['sweeps'])
@@ -114,6 +122,7 @@ class Runner:
                     self.state[key]=value.copy()
                 self.emit('imported_initial_state',source=initial_record,
                           tuning_reused=False,truth_access=False)
+            self.prepare_state(resuming=False)
             self.emit('initialized',init=('coherent flat state plus optimized harmonic warps' if initial is not None
                       else 'canonical GP-smooth/SVD; identity harmonic coefficients; observed-data range start'),
                       truth_access=False,px=px if initial is None else None)
@@ -140,9 +149,8 @@ class Runner:
     def ensure_kernel(self,j,tune):
         if self.kernels[j] is None:
             self.state['kernel_tune'][j]=tune
-            self.kernels[j]=Kernel(self.targets[j],self.state['q'][j],
-                self.seed+1000*(1+self.state['rewarms'])+100*self.state['epoch']+j,tune,
-                depth=self.recipe['depth'])
+            self.kernels[j]=self.make_kernel(j,self.state['q'][j],
+                self.seed+1000*(1+self.state['rewarms'])+100*self.state['epoch']+j,tune)
 
     def transition(self,j):
         s=self.state;t=self.targets[j];q=s['q'][j]

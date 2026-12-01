@@ -604,3 +604,34 @@ expose reinforcement and cancellation and sum to squared total RFrob. These
 calculations do not establish convergence or identify causal Gibbs updates.
 External manifests pin the analysis source, inputs, output directory and budget;
 all tables, windows, plots and retained-state provenance remain outside Git.
+
+
+### Fixed-smoothing diagnostic
+
+The experimental `fixed_smoothing` runner restricts the existing original or
+nugget-anchored full-model conditional to externally declared, per-factor log
+spline precisions. The saved native state retains coordinate `q[1]`, but the
+NUTS position, gradient and mass matrix omit it (24 rather than 25 dimensions
+for the 20-coefficient harmonic construction). The Gaussian coefficient penalty
+remains at the fixed precision; its normalizing term and hyperprior become
+constants. No geometry, loading, shrinkage, noise, PX, orbit, nugget-slice or
+health-policy change accompanies this restriction. Checkpoint and draw writes
+assert that the precision has stayed exactly fixed. Resume identity includes
+the precision, its provenance hash and the fixed initial factor assignment.
+
+Generating precisions may be supplied for a privileged simulation diagnostic.
+Record how the generating coefficient variance and numerical basis establish
+those precisions, and freeze any truth-assisted initial factor matching before
+adaptation. The runner never reads truth and never realigns precisions during
+sampling. This diagnostic changes the posterior, so improvement is not proof
+that the NUTS smoothing update itself was defective, nor evidence that real-data
+smoothing can be known. A generating precision is not necessarily the best
+finite-sample regularizer for a particular realized warp.
+
+`fixed_smoothing_validate` checks the projected full target and derivatives,
+unchanged initial non-smoothing coordinates and covariance, exact warmup and
+production restart, and fixed-coordinate enforcement on the rewarm path for
+both priors. `fixed_smoothing_score` retains the existing covariance/coverage/
+mixing and telemetry calculations, adds matched temporal-window and matrix
+comparisons against authenticated historical controls, and reports retrospective
+component-reallocation oracles separately. No recovery-based extension is made.
