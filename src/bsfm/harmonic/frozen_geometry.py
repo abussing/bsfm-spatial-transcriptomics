@@ -72,7 +72,10 @@ def make_kernel(root,target,q,task,spec):
         ker=Kernel(target,q,seed,spec['initial_transitions'],depth=spec['depth'])
     else:
         saved=pickle.loads((root/'inputs/inherited-kernel.pkl').read_bytes())
-        ker=Kernel(target,q,seed,0,depth=spec['depth'])
+        # PyMC checks frozen constructor metadata on restore. Reconstruct the
+        # original kernel, restore its metric, then supply the diagnostic q to
+        # transition(). Constructor q is NOT the diagnostic chain start.
+        ker=Kernel(target,saved['initial_q'],saved['seed'],saved['tune'],depth=spec['depth'])
         ker.restore(copy.deepcopy(saved));M=ker.step.potential._cov.copy();eps=ker.step.step_adapt.current(False)
         ker.step.setup_chain(np.random.default_rng(seed),0,spec['initial_transitions']+spec['retained_transitions'])
         np.testing.assert_array_equal(M,ker.step.potential._cov)
@@ -138,7 +141,7 @@ def run(root,task_id):
     fields=list(row);numeric_fields=fields
     dump(out/'configuration.json',dict(task=task,source_commit=s['source_commit'],basis_sha256=s['input_hashes']['inputs/basis.npz'],
         initial_hash=hashlib.sha256(q.tobytes()).hexdigest(),context_hash=s['input_hashes']['inputs/endpoint.npz'],
-        kernel_seed=task['seed'],fresh_kernel_setup_seed=task['seed']+1,inherited_setup_seed=task['seed'],
+        kernel_constructor_seed=ker.seed,fresh_kernel_setup_seed=task['seed']+1,inherited_setup_seed=task['seed'],
         initial_transitions=s['initial_transitions'],retained_transitions=s['retained_transitions'],truth_read=False))
     def checkpoint(status,error=None):
         tmp=out/'draws.tmp.npz'
