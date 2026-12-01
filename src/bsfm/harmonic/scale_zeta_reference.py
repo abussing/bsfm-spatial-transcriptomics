@@ -77,21 +77,26 @@ def reference(q, spectra, C, N, prior, numeric, norms_squared):
     for k in range(K):
         D,ld,lp=gp_logit(v,*spectra[k],prior['zeta_a'],prior['zeta_b'])
         h=-.5*np.exp(-2*u[:,None])*D[None,:]-.5*ld[None,:]+lp[None,:]
-        h0=logsumexp(h+lv,axis=1)
-        hs=logsumexp(h+lv+logz,axis=1);hn=logsumexp(h+lv+logonez,axis=1)
-        np.testing.assert_allclose(np.exp(hs-h0)+np.exp(hn-h0),1,rtol=1e-11)
+        # Normalize each row BEFORE forming ratios. Far-tail log densities can
+        # be millions in magnitude, so subtracting two raw log integrals loses
+        # the small moment ratio even though those rows have negligible mass.
+        shift=h.max(axis=1);h=h-shift[:,None]
+        hnorm=logsumexp(h+lv,axis=1);h0=shift+hnorm
+        ls=logsumexp(h+lv+logz,axis=1)-hnorm
+        lnug=logsumexp(h+lv+logonez,axis=1)-hnorm
+        np.testing.assert_allclose(np.exp(ls)+np.exp(lnug),1,rtol=1e-11)
         A=node(u,T,q[:,k],0.,C,N,prior['a_phi'],prior['b_phi'])
         ell=A+h0[None,:];em=logsumexp(ell+lu,axis=1)
-        L.append(ell);H.append(h);E.append(em);hinfo.append((h0,hs,hn))
+        L.append(ell);H.append(h);E.append(em);hinfo.append((hnorm,ls,lnug))
     E=np.array(E)
     lpT,ln,normerrors=messages(E,T,prior['shapes'],prior['rates'])
     stats=[];densities=[]
     for k in range(K):
         pu=np.exp(logsumexp(lpT[k,:,None]+lt[:,None]+L[k]-E[k,:,None],axis=0))
-        h0,hs,hn=hinfo[k];cv=np.exp(H[k]-h0[:,None]);joint=pu[:,None]*cv
+        hnorm,ls,lnug=hinfo[k];cv=np.exp(H[k]-hnorm[:,None]);joint=pu[:,None]*cv
         pv=wu@joint;pt=np.exp(lpT[k])
         for val in [pu@wu,pv@wv,pt@wt]:np.testing.assert_allclose(val,1,rtol=2e-10)
-        zs=np.exp(hs-h0);ns=np.exp(hn-h0)
+        zs=np.exp(ls);ns=np.exp(lnug)
         mu_s=float(wu@(pu*t*zs));mu_n=float(wu@(pu*t*ns));Et=float(wu@(pu*t));Ez=float(wv@(pv*z))
         np.testing.assert_allclose(mu_s+mu_n,Et,rtol=1e-11)
         c_u=cdf_grid(u,pu);c_v=cdf_grid(v,pv);c_T=cdf_grid(T,pt)
