@@ -583,3 +583,24 @@ from these checks. `full_prior_score` evaluates joint-draw covariance, loading
 and paint recovery only afterward. Posterior-mean covariance RFrob is primary;
 draw-wise error, mixing/MCSE, powers, nuisance compensation and cost are separate.
 Shared data and paired initial states do not imply correlated random streams.
+
+
+### Saved-draw covariance stability and component-span review
+
+`bsfm.harmonic.full_prior_review` reads completed paired-prior runs without
+changing their model or retention policy. It verifies the saved scoring bank,
+reconstructs joint-draw components, and compares every chain across all draws,
+first/second halves and final quarters. Chain-mean Frobenius distances measure
+matrix disagreement independently of scalar recovery scores. The original
+1,024 covariance-entry probes plus trace and matrix norm retain their exact
+definitions; worst probes are linked to aligned physical powers, geometry,
+shrinkage and noise. Transition event sweep counters precede the completed
+draw counter by one; divergence-associated retained draws are never filtered.
+
+Four-factor and eight spatial/nugget NNLS reweightings hold observation noise
+fixed and are explicitly retrospective truth-based diagnostics. A separate
+whole-matrix scale reference includes noise. Error inner-product matrices
+expose reinforcement and cancellation and sum to squared total RFrob. These
+calculations do not establish convergence or identify causal Gibbs updates.
+External manifests pin the analysis source, inputs, output directory and budget;
+all tables, windows, plots and retained-state provenance remain outside Git.
