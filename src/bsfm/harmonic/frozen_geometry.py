@@ -91,8 +91,8 @@ def make_kernel(root,target,q,task,spec):
     return ker,raw
 
 
-def diagnostics(t,c,q):
-    value,g=t.value_gradient(q);prior=prior_parts(t,q,t.nugget)
+def diagnostics(t,c,q,prior_fn=prior_parts):
+    value,g=t.value_gradient(q);prior=prior_fn(t,q,t.nugget)
     z,_,R,aux=t.geometry(q);R0,R1=c['references'];diff=R1-R0
     s=q[0];vs=np.exp(s);vn=np.exp(t.nugget);norm=c['norm']
     row=dict(log_likelihood=value-sum(prior.values()),total_target=value,
@@ -128,8 +128,8 @@ def validate(root):
     print('FROZEN_GATE_PASSED',flush=True)
 
 
-def run(root,task_id):
-    t,c=prepare(root);s=c['spec'];task=s['tasks'][task_id];out=root/'chains'/f'chain-{task_id}';out.mkdir(parents=True,exist_ok=True)
+def run(root,task_id,*,prepare_fn=prepare,diagnostics_fn=diagnostics):
+    t,c=prepare_fn(root);s=c['spec'];task=s['tasks'][task_id];out=root/'chains'/f'chain-{task_id}';out.mkdir(parents=True,exist_ok=True)
     if (out/'draws.npz').exists():raise RuntimeError('Existing chain outputs; no automatic restart/extension')
     gate=json.loads((root/'validation.json').read_text());assert gate['passed']
     q=c['initializations'][task['start']].copy();ker,raw=make_kernel(root,t,q,task,s);started=time.perf_counter()
@@ -137,7 +137,7 @@ def run(root,task_id):
     np.savez_compressed(out/'initial-state.npz',q=q,gradient=t.value_gradient(q)[1])
     with (out/'initial-kernel.pkl').open('wb') as f:pickle.dump(ker.save(),f,protocol=5)
     data=[];qs=[];banks=[];bank_iters=[];events=[];frozen=None
-    row,rb=diagnostics(t,c,q);row.update(iteration=0,elapsed=0.,phase=0);data.append(row);qs.append(q.copy())
+    row,rb=diagnostics_fn(t,c,q);row.update(iteration=0,elapsed=0.,phase=0);data.append(row);qs.append(q.copy())
     fields=list(row);numeric_fields=fields
     dump(out/'configuration.json',dict(task=task,source_commit=s['source_commit'],basis_sha256=s['input_hashes']['inputs/basis.npz'],
         initial_hash=hashlib.sha256(q.tobytes()).hexdigest(),context_hash=s['input_hashes']['inputs/endpoint.npz'],
@@ -168,7 +168,7 @@ def run(root,task_id):
             if 'warning' in raw and raw['warning'] is not None:extra['warning']=str(raw['warning'])[:2000]
             rec=dict(iteration=it,retained=it>s['initial_transitions'],**stats,**extra)
             logfile.write(json.dumps(rec)+'\n');events.append(rec)
-            row,rb=diagnostics(t,c,q);row.update(iteration=it,elapsed=time.perf_counter()-started,phase=int(it>s['initial_transitions']))
+            row,rb=diagnostics_fn(t,c,q);row.update(iteration=it,elapsed=time.perf_counter()-started,phase=int(it>s['initial_transitions']))
             data.append(row);qs.append(q.copy())
             if it>s['initial_transitions']:banks.append(rb.copy());bank_iters.append(it)
             if task['policy']=='inherited':

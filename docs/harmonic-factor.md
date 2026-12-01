@@ -523,3 +523,34 @@ uncertainty. Chain, start-family, temporal-window and fixed smoothing-band
 summaries expose disagreement that weight concentration alone cannot detect.
 These calculations cannot repair missing geometry or smoothing exploration.
 Nugget power is exactly fixed; no conclusion about full-Gibbs behavior follows.
+
+
+### Direct alternative frozen-conditional sampling
+
+`harmonic.alternative_geometry` is an explicitly authorized diagnostic, not an
+installed production prior. It replaces only the loading contribution by
+m/2 (log(vn)-log(c0)) - vn Q/(2 c0), with c0=1/2. This is algebraically the
+audited original-plus-density-ratio target, without cancellation at large vs.
+All auxiliary-alpha, Beta, geometry, smoothing and native transformation terms
+remain. Smoothing stays free in the authenticated fixed basis. No scalar
+integration window becomes a sampling bound. The gradient correction is
+zeta ((vs+vn)Q-m)/2 in log vs and zero in the other native coordinates.
+Focused density, finite-difference and high-precision cancellation checks precede
+sampling. The production target, harmonic solver and NUTS kernel are unchanged.
+
+The original frozen-chain lifecycle accepts explicit diagnostic target and
+logging callbacks; its default behavior is unchanged. External recipes pin
+contexts, starts, new independent seeds and finite budgets. Fresh adaptation
+matches the original policy and freezes before retention; partial runs remain
+partial, without automatic extension or replacement.
+
+`harmonic.alternative_geometry_score` compares direct retained draws against
+authenticated original chains without pooling targets or using importance
+weights. It averages each draw's variance times correlation before assembling
+factor and expression covariance. Full-cell correlation and the fixed expression
+bank have separately labeled mean-matrix and mean-draw recovery. Ordered-chain
+rank diagnostics and MCSE, independent-arm differences, start/window comparisons,
+visited smoothing bands, energy and complete tuning records accompany the
+scientific summaries. A narrower covariance agreement must not be described as
+convergence of the entire conditional. Privileged starts are disclosed; truth
+is accessed only by post-processing and does not determine sampling decisions.
