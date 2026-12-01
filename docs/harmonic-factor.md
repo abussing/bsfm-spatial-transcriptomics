@@ -239,3 +239,22 @@ quadratic, determinant and residual cross terms. Sorted fitted-eigenbasis
 energies describe GP compatibility; they do not establish full-posterior
 support or prescribe a correction. Generating diagonal terms and all input
 identities belong in the external specification.
+
+`scale_zeta_reference` extends the frozen physical-scale reference to integrate
+all spatial fractions under the existing Beta prior. It keeps raw factor order,
+loading/paint directions and fitted correlations fixed. Local precisions remain
+analytically integrated; cumulative-global dependence uses the same log-domain
+forward/backward recursion. Feature SVD supplies nonnegative eigenvalues without
+jitter or rank truncation. Integrate in logit zeta with the prior Jacobian and
+compute the nugget moment directly, avoiding subtraction near one. The covariance
+mean requires E[t*zeta] and E[t*(1-zeta)], not products of marginal means.
+
+The `scale_zeta_run` workflow binds checkpoints and previous reference receipts,
+checks the spectral formulas against Cholesky and independent low-dimensional
+quadrature, and records expanded-domain/refinement sensitivity for normalization,
+means and quantiles. Truth is used only after integration for evaluation. Domain
+expansion is numerical evidence, not a new support cutoff or a rigorous whole-tail
+bound; the fixed-D scale bound cannot be reused after integrating zeta. These
+conditional diagnostics do not establish full-posterior bias or mixing and do
+not install a new production transition. Resource limits and numerical grids
+belong in the external run specification.
