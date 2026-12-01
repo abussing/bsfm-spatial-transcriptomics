@@ -492,3 +492,34 @@ describe finite Monte Carlo uncertainty conditional on attained exploration;
 they do not cover missing modes or statistical bias. A same-algorithm finite
 comparison is not an independently certified posterior reference.
 
+
+### Saved-geometry loading-prior sensitivity
+
+`harmonic.geometry_reweight` integrates log spatial variance at every saved
+geometry before importance reweighting. It uses the exact factorwise-collapsed
+conditional with raw loadings, local/global shrinkage and nugget variance fixed.
+The only comparison is the externally authorized nugget-anchored hierarchy
+A = B sqrt((1-zeta)/c0). Its normalized Gaussian density and the transformation
+Jacobian give m/2 log(a) - (a-1)(vs+vn) Q/2. The auxiliary log-alpha prior,
+Beta prior and native scale transformation remain in both scalar integrands.
+This is not the separate eight-power prior with integrated shrinkage.
+
+An SVD of D^-1/2 Phi retains every mode and reduces the production likelihood
+to inexpensive scalar evaluations. Independent production-Cholesky targets,
+normalized loading densities and quadrature refinements validate the reduction.
+The shared fixed-basis coefficient/smoothing and affine priors cancel from the
+conditional normalizer ratio only; they remain in the original saved geometry
+measure. Expanding quadrature windows and explicit infinite-tail checks must
+pass for every reported moment. Failure preserves evidence and stops processing;
+there is no support truncation, MCMC, geometry optimization or prior adaptation.
+
+`harmonic.geometry_reweight_score` keeps tuning arms separate and estimates
+E_alt[vs R] by weighting the conditional mean variance times each saved R.
+It reports geometry-weight concentration separately from Monte Carlo accuracy.
+Ratio and paired-effect uncertainty use ordered chain influence functions,
+ArviZ mean MCSE and nonoverlapping batch means at fixed lengths 25/50/100.
+Original-target reconstruction is checked against direct draws with paired
+uncertainty. Chain, start-family, temporal-window and fixed smoothing-band
+summaries expose disagreement that weight concentration alone cannot detect.
+These calculations cannot repair missing geometry or smoothing exploration.
+Nugget power is exactly fixed; no conclusion about full-Gibbs behavior follows.
