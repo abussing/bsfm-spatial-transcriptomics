@@ -35,6 +35,17 @@ def atomic_pickle(path, value):
 
 
 class Runner:
+    target_type = FactorTarget
+
+    def make_pde(self):
+        return PDE(self.data['slocs'],k=11)
+
+    def loading_prior_scale(self):
+        return self.state['alpha']
+
+    def orbit_prior_tau(self):
+        return self.state['tau']
+
     def __init__(self, root, out, rule, model, seed, recipe, initial=None):
         self.root,self.out,self.model,self.seed,self.recipe=root,out,model,int(seed),recipe
         out.mkdir(parents=True,exist_ok=True);(out/'draws').mkdir(exist_ok=True)
@@ -45,8 +56,8 @@ class Runner:
         self.c,_,self.k=init['Lam_seed'].shape
         self.slices=[slice(np.flatnonzero(self.ids==c)[0],np.flatnonzero(self.ids==c)[-1]+1) for c in range(self.c)]
         self.sharing=np.full(self.k,.2);self.ones=np.ones_like(self.Y);self.b=.25*np.var(self.Y,axis=1)
-        self.p=PDE(self.data['slocs'],k=11)
-        self.targets=[FactorTarget(self.p,load_rule(rule),self.g,self.c,model) for _ in range(self.k)]
+        self.p=self.make_pde()
+        self.targets=[self.target_type(self.p,load_rule(rule),self.g,self.c,model) for _ in range(self.k)]
         self.bank=dict(np.load(root/'bank.npz',allow_pickle=False))
         source=Path(__file__).parents[1]
         code={str(f.relative_to(source)):hashlib.sha256(f.read_bytes()).hexdigest()
@@ -175,7 +186,7 @@ class Runner:
 
     def sweep(self):
         s=self.state;started=time.perf_counter()
-        s['loading']=sample_Lambda_twostage(self.Y,s['eta'],s['sigma2'],self.ones,s['alpha'],
+        s['loading']=sample_Lambda_twostage(self.Y,s['eta'],s['sigma2'],self.ones,self.loading_prior_scale(),
             s['phi'],s['tau'],self.sharing,self.slices)
         Cs=[t.covariance(q,n) for t,q,n in zip(self.targets,s['q'],s['logn'])]
         t0=time.perf_counter()
@@ -183,8 +194,8 @@ class Runner:
         eta_seconds=time.perf_counter()-t0
         s['sigma2']=sample_sigma2_twostage(self.Y,compute_Yhat(s['loading'],s['eta'],self.slices),self.ones,2.,self.b)
         qgk=compute_qgk(s['loading'],self.sharing,self.c)
-        s['phi']=sample_phi(qgk,s['alpha'],s['tau'],self.c,self.g,self.k)
-        s['delta'],s['tau']=sample_delta_tau(qgk,s['alpha'],s['phi'],s['delta'],self.k,self.c,self.g)
+        s['phi']=sample_phi(qgk,self.loading_prior_scale(),s['tau'],self.c,self.g,self.k)
+        s['delta'],s['tau']=sample_delta_tau(qgk,self.loading_prior_scale(),s['phi'],s['delta'],self.k,self.c,self.g)
         s['loading'],s['eta'],s['alpha'],audit=refresh_alpha_gauge(s['loading'],s['eta'],s['alpha'],
             self.gauge,self.sharing,'harmonic_gibbs')
         for j in range(self.k):
@@ -200,7 +211,7 @@ class Runner:
             began=time.perf_counter()
             omega=[t.covariance(q,n)/a**2 for t,q,n,a in
                    zip(self.targets,s['q'],s['logn'],s['alpha'])]
-            orbit=GaussianOrbits(omega,s['phi'],s['tau'],self.sharing)
+            orbit=GaussianOrbits(omega,s['phi'],self.orbit_prior_tau(),self.sharing)
             s['loading'],s['eta'],audit=orbit.update(s['loading'],s['eta'],s['alpha'],self.rng)
             for j in range(self.k):
                 self.context(j)

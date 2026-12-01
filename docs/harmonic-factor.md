@@ -554,3 +554,32 @@ visited smoothing bands, energy and complete tuning records accompany the
 scientific summaries. A narrower covariance agreement must not be described as
 convergence of the entire conditional. Privileged starts are disclosed; truth
 is accessed only by post-processing and does not determine sampling decisions.
+
+
+### Experimental model-wide nugget-anchored loading hierarchy
+
+`harmonic.full_prior` compares explicit original (O) and alternative (A) arms.
+It is experimental and does not change the production default. The alternative
+puts the existing normalized Gaussian/MGP hierarchy on B sqrt((1-zeta)/c0),
+c0=1/2, for every factor. The native Gaussian loading precision and local/global
+Gamma rates use vn/c0; the collapsed spatial/nugget target includes its Gaussian
+normalizer. Physical orbit quadratics use tau*(1-zeta)/c0. PX preserves B,F,zeta,
+so the exact auxiliary prior draw is unchanged. The existing sharing correlation
+is fixed, not updated; no integrated MGP message exists in this harmonic runner.
+Smoothing, harmonic geometry, factor nugget and observation noise remain free.
+
+The generic runner exposes explicit basis/target/prior-precision hooks whose
+defaults reproduce the original implementation. An external spec pins data-only
+starts, the numerical basis, independent seeds and identical finite budgets.
+Rewarming resets retained epochs under the same existing health policy in both
+arms; every earlier draw is preserved but not mixed into the final epoch.
+No recovery-dependent extension or restart is authorized by this workflow.
+
+`full_prior_validate` checks independent normalized loading density ratios,
+all-factor collapsed targets and gradients including nugget, native Gaussian
+draws, sequential local/global Gamma conditionals, physical orbit identities,
+PX invariants and exact split-versus-uninterrupted continuation. Truth is absent
+from these checks. `full_prior_score` evaluates joint-draw covariance, loading
+and paint recovery only afterward. Posterior-mean covariance RFrob is primary;
+draw-wise error, mixing/MCSE, powers, nuisance compensation and cost are separate.
+Shared data and paired initial states do not imply correlated random streams.
