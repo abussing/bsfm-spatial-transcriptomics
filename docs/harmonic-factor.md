@@ -351,3 +351,66 @@ a profile of likelihood plus prior, a marginal posterior or a probability mass.
 Numerical domain expansion and refinement are required before interpreting it.
 Full refits or a new posterior-integration campaign are outside this diagnostic.
 
+
+### Normalized eight-power conditional comparison
+
+`power_posterior` and `power_posterior_run` provide a separate diagnostic
+integration, using the unchanged all-paint expression likelihood above. No
+production prior or transition calls these modules. They integrate every log S
+and log N, rather than substituting nuisance optima. Inputs fix directions,
+between-type relative loadings, correlations, gene noise and sharing.
+
+The one allowed alternative for a selected factor is a hierarchy on
+A=B*sqrt((1-zeta)/c), with c=.5 and unchanged independent Beta(2,2) zeta. Thus
+||A||^2=N/c. The transformed loading Lebesgue Jacobian is
+((1-zeta)/c)^(m/2). Combining it with B's radial volume changes
+(S+N)^(m/2) to (N/c)^(m/2). In the phi-integrated quadratic, replace S+N by
+N/c for that factor as well. The coordinate Jacobian remains
+.5*zeta*(1-zeta) in product dlog S dlog N; zeta remains S/(S+N).
+All other factors retain their original physical loading hierarchy. The
+complete joint MGP integral must be recomputed with the changed emission;
+no original incoming messages are reused. Original raw ordering defines it.
+
+This gives exactly the specified alternative emission
+
+ (N/c)^(m/2) * .5*zeta^2*(1-zeta)^2 * tau^(m/2)
+ * product_g [1.5 + .5*tau*(N/c)*q_g]^(-2.5).
+
+At S=N, N/c=S+N and both complete induced priors agree. At fixed N and every
+other power, the entire loading/MGP integral is independent of this factor's S.
+The remaining log-prior derivative with respect to log S is exactly 2-4*zeta.
+This is a changed statistical prior, not an equivalent coordinate system.
+The Gaussian alpha expansion prior still integrates to one. No fixed-paint
+energy or inverse radial paint-volume factor is reintroduced.
+
+Calibration c=.5 is fixed by the unchanged Beta prior, not by recovery.
+If h=E||B||^2 under the original loading hierarchy, original prior means for
+S and N are each h/2. The alternative has E N=c*h=h/2, but
+E S=c*h*E[zeta/(1-zeta)]=(.5)*h*2=h. Its prior mean spatial power is TWICE
+the original, where moments exist. This is not a globally matched power prior.
+
+The prior quadrature uses the verified nonperiodic MGP message calculation in
+a positive, rescaled forward/backward implementation. Its Gamma transition
+kernels are never row-normalized. The joint loading-precision integration is
+checked against the independent log-domain implementation, finer grids and
+expanded domains; numerical domains expand if boundary posterior mass matters.
+Gradients integrate each emission's score against its precision marginal.
+
+The eight-log-power integral uses full-support multivariate Student-t mixtures.
+Initial numerical modes/Hessians construct proposals only. A pilot adapts
+proposal moments; it does not change c or any target. Independent scrambled
+Sobol batches use separate scrambles for each equally weighted component.
+The correct complete mixture density is in EVERY importance weight. Independent
+broadened-proposal batches assess sensitivity. Pilot points are excluded from
+the final normalized posterior estimates. Replicate numerical standard errors,
+nested effort comparisons, broadening, means, quantiles, tail probabilities,
+covariance scores and weight concentration all enter declared accuracy checks.
+The evaluation ceiling includes mode, Hessian, pilot and final work. It must
+not be exceeded to force a resolved result. Unresolved cases remain labeled.
+
+The posterior-mean covariance is assembled from E[S_k] and E[N_k] directly,
+with noise once. RFrob of that matrix is not posterior mean RFrob. All inference
+is conditional on the fixed learned directions/geometry/noise and concerns one
+dataset. Weighted quadrature nodes are not MCMC draws or independent posterior
+samples. A favorable counterfactual does not authorize production adoption.
+
