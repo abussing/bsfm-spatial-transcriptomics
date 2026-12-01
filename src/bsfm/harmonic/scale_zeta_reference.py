@@ -67,15 +67,34 @@ def power_quantiles(u,v,pu,conditional,kind,a2):
     return np.exp([brentq(lambda y:cdf(y)-p,lo,hi,xtol=2e-11) for p in PROBS])
 
 
-def reference(q, spectra, C, N, prior, numeric, norms_squared):
+def logit_prior(v, specification):
+    """Prior density in logit measure; normal needs no additional Jacobian."""
+    if specification['kind']=='normal':
+        sd=specification['sd']
+        return -.5*(v/sd)**2-np.log(sd)-.5*np.log(2*np.pi)
+    a,b=specification['a'],specification['b']
+    return -a*np.logaddexp(0.,-v)-b*np.logaddexp(0.,v)-betaln(a,b)
+
+
+def reference(q, spectra, C, N, prior, numeric, norms_squared,
+              *, logit_priors=None, diagnostic_factor=None, spectral_cache=None):
     started=time.perf_counter();G,K=q.shape
     u=grid(numeric['u_bounds'],numeric['du']);v=grid(numeric['v_bounds'],numeric['dv'])
     T=grid(numeric['T_bounds'],numeric['dT'])
     wu,wv,wt=map(trapezoid_weights,(u,v,T));lu,lv,lt=map(np.log,(wu,wv,wt))
     z=expit(v);onez=expit(-v);logz=-np.logaddexp(0.,-v);logonez=-np.logaddexp(0.,v)
-    t=np.exp(2*u);L=[];H=[];E=[];hinfo=[]
+    t=np.exp(2*u);L=[];H=[];E=[];hinfo=[];hzeros=[]
     for k in range(K):
-        D,ld,lp=gp_logit(v,*spectra[k],prior['zeta_a'],prior['zeta_b'])
+        # A cache contains only exact D/logdet arrays, never posterior weights.
+        import hashlib
+        key=hashlib.sha256(v.tobytes()+spectra[k][0].tobytes()+spectra[k][1].tobytes()).hexdigest()
+        if spectral_cache is not None and key in spectral_cache:
+            D,ld=spectral_cache[key]
+        else:
+            D,ld,_=gp_logit(v,*spectra[k],prior['zeta_a'],prior['zeta_b'])
+            if spectral_cache is not None:spectral_cache[key]=(D,ld)
+        lp=logit_prior(v,logit_priors[k] if logit_priors else
+                       dict(kind='beta',a=prior['zeta_a'],b=prior['zeta_b']))
         h=-.5*np.exp(-2*u[:,None])*D[None,:]-.5*ld[None,:]+lp[None,:]
         # Normalize each row BEFORE forming ratios. Far-tail log densities can
         # be millions in magnitude, so subtracting two raw log integrals loses
@@ -87,7 +106,7 @@ def reference(q, spectra, C, N, prior, numeric, norms_squared):
         np.testing.assert_allclose(np.exp(ls)+np.exp(lnug),1,rtol=1e-11)
         A=node(u,T,q[:,k],0.,C,N,prior['a_phi'],prior['b_phi'])
         ell=A+h0[None,:];em=logsumexp(ell+lu,axis=1)
-        L.append(ell);H.append(h);E.append(em);hinfo.append((hnorm,ls,lnug))
+        L.append(ell);H.append(h);E.append(em);hinfo.append((hnorm,ls,lnug));hzeros.append(h0)
     E=np.array(E)
     lpT,ln,normerrors=messages(E,T,prior['shapes'],prior['rates'])
     stats=[];densities=[]
@@ -121,8 +140,11 @@ def reference(q, spectra, C, N, prior, numeric, norms_squared):
             scale_zeta_correlation=float(corr),product_of_means_spatial=Et*Ez,
             edge_probability=strips,edge_fraction_of_moment=moment_edges))
         densities.append(dict(u=u,v=v,T=T,pu=pu,pv=pv,pT=pt,joint_density_du_dv=joint))
-    return dict(factors=stats,log_normalizer=ln,normalization_log_errors=normerrors,
-                grid=numeric,seconds=time.perf_counter()-started,densities=densities)
+    out=dict(factors=stats,log_normalizer=ln,normalization_log_errors=normerrors,
+             grid=numeric,seconds=time.perf_counter()-started,densities=densities)
+    if diagnostic_factor is not None:
+        out['decomposition_inputs']=dict(emissions=E,log_h0=hzeros[diagnostic_factor])
+    return out
 
 
 def validate_new():

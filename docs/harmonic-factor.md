@@ -258,3 +258,23 @@ bound; the fixed-D scale bound cannot be reused after integrating zeta. These
 conditional diagnostics do not establish full-posterior bias or mixing and do
 not install a new production transition. Resource limits and numerical grids
 belong in the external run specification.
+
+`geometry_controls` decomposes the same frozen-orbit marginal into its
+Gaussian amplitude evidence and the incoming loading/global-shrinkage factor.
+The latter excludes the selected factor's own emission and includes radial
+loading volume. Signed derivatives use a common log-nugget/log-ratio measure,
+with conditional global-precision weights at each amplitude. Independent finite
+differences and reconstruction of the full normalized marginal are required.
+`geometry_control_run` supports explicitly labeled fixed-correlation controls
+and one externally specified logit-prior sensitivity, without modifying the
+production sampler. Recompute outgoing global messages for every substitution;
+retain all other factors when assembling covariance. Normal logit priors need
+no second logistic Jacobian. Authenticate archived geometry and feature-versus-
+dense differences before interpreting geometry controls. These are conditional
+sensitivity analyses, not full-posterior odds, calibration or adopted priors.
+Archived spline coefficients are meaningful only with their original numerical
+basis. If basis reconstruction fails to reproduce a saved warp, do not silently
+use the reconstructed coefficients. A saved vertex warp can still support a
+fixed-geometry diagnostic after checking mesh interpolation, exterior boundary,
+affine coordinates and saved correlation. Record the replay discrepancy; this
+does not validate restarting a sampler from those coefficient coordinates.
