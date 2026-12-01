@@ -635,3 +635,26 @@ both priors. `fixed_smoothing_score` retains the existing covariance/coverage/
 mixing and telemetry calculations, adds matched temporal-window and matrix
 comparisons against authenticated historical controls, and reports retrospective
 component-reallocation oracles separately. No recovery-based extension is made.
+
+
+### Read-only all-factor power diagnosis
+
+`harmonic.saved_power_diagnosis` reuses the authenticated all-paint expression
+likelihood and positive MGP integration for saved full-model states. An external
+manifest freezes endpoint selection, truth-assisted correlation/direction
+substitutions, raw factor alignment, resource bounds and numerical accuracy
+checks. Cumulative shrinkage stays in raw factor order. The alternative prior
+applies to every factor; both prior targets integrate all spatial/nugget powers.
+No chain, model, sampler update, or production default is changed.
+
+Likelihood profiles let the other powers respond. Their signed loading/shrinkage
+and zeta density terms include the declared radial/coordinate Jacobians; these
+profiles are not integrated posterior mass. Full-support scrambled importance
+integration supplies normalized conditional summaries with independent batch,
+half-effort, broadened-proposal, concentration and prior-grid checks. Fixed
+budgets may leave particular quantities unresolved; the report identifies them.
+Generating substitutions are retrospective controls, not posterior estimates.
+The conditional fixes directions, correlations and noise while marginalizing
+paints and shrinkage. Comparing it with a changing-conditional chain is not a
+valid test of that chain's mixing. An independent sampler comparison would have
+to use this exact same conditional and is not part of this analysis.
