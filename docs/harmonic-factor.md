@@ -701,7 +701,22 @@ quadratics, full-sweep retention and process restart. Then benchmark 400,
 compilation separately from synchronized repeated timing, PCG residuals and
 device memory. These are numerical/performance gates, not scientific mixing
 or real-data validation. Keep the external receipt with the tested environment.
-The code is a candidate until those gates pass; no GPU speedup is assumed.
+The float64 V100 numerical and restart gates passed for source `416a19e`:
+both prior targets and orbit distributions agree with the dense reference,
+independent Gaussian conditional moments agree, and interrupted/resumed runs
+reproduce the tested arrays exactly. Fixed-mesh L14 benchmarks and a bounded
+full-workflow memory check reached 10,000 cells, four factors and 40 genes on
+a 16 GB V100. This is numerical/resource validation, not validation of mixing
+or recovery. A deliberately under-warmed resource test had divergences;
+normal-schedule sampler health must be assessed separately. The automatic
+dimension crossover is a heuristic; compare explicit modes for a new workload.
+
+The tested GPU package family is JAX/jaxlib/CUDA12 plugin 0.7.0 with float64
+enabled. Keep environment additions isolated and retain their package hashes,
+CUDA/cuDNN runtime paths, synchronized timings and allocation measurements in
+the external receipt. Account for compilation and distinguish JAX allocation
+statistics from total process/device memory. Keep the original CPU backend
+available as the finite-feature numerical reference.
 
 Device/timing references:
 https://docs.jax.dev/en/latest/async_dispatch.html

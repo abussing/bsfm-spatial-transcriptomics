@@ -177,7 +177,7 @@ Optional `transition_policy` selects computational coordinates while retaining
 the original likelihood, priors, PX updates and Gibbs chronology:
 
 - Flat: `{"name":"flat_variances_v1"}` samples log spatial variance
-  `s=log(alphaÂ²*zeta)` and log nugget variance `n=log(alphaÂ²*(1-zeta))`, plus
+  `s=log(alphaÃ‚Â²*zeta)` and log nugget variance `n=log(alphaÃ‚Â²*(1-zeta))`, plus
   the existing range if enabled. The inverse map is
   `log(alpha)=logaddexp(s,n)/2`, `logit(zeta)=s-n`; the full original density
   includes the constant inverse-Jacobian determinant `1/2`.
@@ -188,7 +188,7 @@ the original likelihood, priors, PX updates and Gibbs chronology:
   is fixed across factors, warmup and production. Its density includes
   `2*(logdet B(reference)-logdet B(x))`. Hyperparameter updates still hold
   physical W fixed. A diagonal inverse mass in r is equivalent to the constant
-  conditional mass `T D Táµ€` in z, where `T=B(x)^-1 B(reference)`. This is ordinary
+  conditional mass `T D TÃ¡Âµâ‚¬` in z, where `T=B(x)^-1 B(reference)`. This is ordinary
   Euclidean NUTS; it is not RMHMC or adaptation during production.
 
 Tune in the selected coordinates. Stored positions, warmup state histories and
@@ -413,5 +413,7 @@ simulation truth. It does not supply scientific warmup or recovery defaults.
 
 The opt-in [harmonic factor extension](harmonic-factor.md) preserves the canonical
 Gaussian/conjugate/PX components while replacing the GP warp with the authenticated
-harmonic conductivity construction. Its numerical admission and restart checks
+harmonic conductivity construction. Its opt-in GPU backend uses device-backed
+finite-feature Gaussian algebra and a matrix-free joint paint solve, retaining
+the same model and CPU harmonic FEM. Its numerical admission and restart checks
 are separate from scientific recovery evidence; it is not a production default.
