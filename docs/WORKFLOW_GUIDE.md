@@ -82,6 +82,24 @@ mixing and scientific output reproducibility are separate claims. Retain both
 numerical and actual-CLI validation receipts for each destination; changing paths
 alone does not establish either kind of validation.
 
+
+### Cluster file transfers
+
+Use the cluster's approved Globus endpoint or SCP/SFTP over authenticated SSH.
+Use the documented SSH port for that cluster; never replace an expired transfer
+connection with a Python HTTP or GET/PUT service. Login-node loopback is shared
+by other users and does not provide per-account isolation. No long-lived
+transfer services are allowed on login nodes. Passwords and tokens must not
+appear in command-line arguments, reports, downloadable directories, or logs.
+
+Verify uploaded source and input hashes against the frozen local manifest before
+execution. A manifest from the same exposed directory is not independent
+evidence of integrity. Retain uncertain files for investigation; do not execute
+an exposed script to inspect it or silently overwrite it with a trusted copy.
+Historical HTTP transfer helpers are retired evidence, not supported workflows;
+their old tokens must never be reused. Close temporary SSH transfer connections
+after the transfer completes. These rules do not stop scheduler-managed jobs.
+
 ## Run and resume prepared artifacts
 
 From a clean checkout with its validated runtime active:
@@ -159,7 +177,7 @@ Optional `transition_policy` selects computational coordinates while retaining
 the original likelihood, priors, PX updates and Gibbs chronology:
 
 - Flat: `{"name":"flat_variances_v1"}` samples log spatial variance
-  `s=log(alpha²*zeta)` and log nugget variance `n=log(alpha²*(1-zeta))`, plus
+  `s=log(alphaÂ²*zeta)` and log nugget variance `n=log(alphaÂ²*(1-zeta))`, plus
   the existing range if enabled. The inverse map is
   `log(alpha)=logaddexp(s,n)/2`, `logit(zeta)=s-n`; the full original density
   includes the constant inverse-Jacobian determinant `1/2`.
@@ -170,7 +188,7 @@ the original likelihood, priors, PX updates and Gibbs chronology:
   is fixed across factors, warmup and production. Its density includes
   `2*(logdet B(reference)-logdet B(x))`. Hyperparameter updates still hold
   physical W fixed. A diagonal inverse mass in r is equivalent to the constant
-  conditional mass `T D Tᵀ` in z, where `T=B(x)^-1 B(reference)`. This is ordinary
+  conditional mass `T D Táµ€` in z, where `T=B(x)^-1 B(reference)`. This is ordinary
   Euclidean NUTS; it is not RMHMC or adaptation during production.
 
 Tune in the selected coordinates. Stored positions, warmup state histories and
