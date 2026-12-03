@@ -21,6 +21,7 @@ from ..sampler.shrinkage import compute_qgk, sample_phi, sample_delta_tau
 from ..sampler.px import refresh_alpha_gauge
 from ..sampler.factor_statistics import sufficient_statistics
 from ..sampler.flat_method_audit import slice_one
+from ..method_status import validate_harmonic_recipe
 
 STOP=False
 def stop_handler(*args):
@@ -35,7 +36,14 @@ def atomic_pickle(path, value):
 
 
 class Runner:
+    def method_components(self):
+        """Subclasses declare implemented interventions, independently of the recipe."""
+        return ()
+
     def __init__(self, root, out, rule, model, seed, recipe, initial=None):
+        method_receipt=validate_harmonic_recipe(recipe,model,
+            alternative=getattr(self,"alternative",False),extra=self.method_components(),
+            implementation=type(self).__module__+"."+type(self).__name__)
         self.root,self.out,self.model,self.seed,self.recipe=root,out,model,int(seed),recipe
         out.mkdir(parents=True,exist_ok=True);(out/'draws').mkdir(exist_ok=True)
         self.log=(out/'events.jsonl').open('a',buffering=1)
@@ -53,7 +61,8 @@ class Runner:
               for f in source.rglob('*.py')}
         hashes={f.name:hashlib.sha256(f.read_bytes()).hexdigest()
                 for f in (root/'data.npz',root/'gpinit.npz',root/'bank.npz',rule)}
-        self.identity=dict(code=code,inputs=hashes,model=model,seed=seed,recipe=recipe)
+        self.identity=dict(code=code,inputs=hashes,model=model,seed=seed,recipe=recipe,
+                           method_selection=method_receipt)
         if initial is not None:
             from .initialize import read_initial
             initial_arrays, initial_record = read_initial(initial, hashes, model)
@@ -106,6 +115,8 @@ class Runner:
             self.emit('initialized',init=('coherent flat state plus optimized harmonic warps' if initial is not None
                       else 'canonical GP-smooth/SVD; identity harmonic coefficients; observed-data range start'),
                       truth_access=False,px=px if initial is None else None)
+        json_write(out/"method-selection.json",method_receipt)
+        self.emit("method_selection",**method_receipt)
         self.start=time.perf_counter()
         if not checkpoint.exists() and self.recipe.get('audit_stages',False):
             self.save_audit('initial')

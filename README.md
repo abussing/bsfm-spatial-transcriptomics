@@ -3,6 +3,7 @@
 A reusable workflow for Bayesian spatial factor modeling: input, normalization,
 gene selection, mesh construction, initialization, GPU sampling and saved outputs.
 
+- [Sampler status register](docs/METHOD_STATUS.md): established components, experiments, evidence and launch admission. **Code on main is not automatically a promoted method.**
 - [Workflow guide](docs/WORKFLOW_GUIDE.md): methods, interfaces and known limitations.
 - [Dataset contract](docs/preprocessing/DATASET_CONTRACT.md): import, response preparation and gene screening.
 - [Current handoff](docs/CURRENT_HANDOFF.md): repository authority and environment/artifact navigation.

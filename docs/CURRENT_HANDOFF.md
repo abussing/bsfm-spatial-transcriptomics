@@ -7,9 +7,13 @@ to authority, environments and external evidence; do not append analysis progres
 
 ## Authority
 
-`main` contains the accepted numerical layers and reusable preparation, screening,
-mesh, initialization, GPU runtime and periodic restart interfaces. Follow their
-contracts rather than importing historical implementations.
+`main` is the authoritative guidebook and contains both established reusable
+layers and explicitly experimental research code. Branch membership is not method
+promotion. Read the [component status register](METHOD_STATUS.md) before choosing
+a sampler, and follow component contracts rather than importing recent code.
+The harmonic GPU/full-prior integration is on
+`experiment/nugget-anchored-full-20261201`; it is not an unchanged canonical sampler.
+Its prior, split, schedule and optional orbit moves must be named explicitly.
 
 `review/gpu-workflow-consolidation-20261103` contains additional experiment code
 that has not been accepted wholesale. The older

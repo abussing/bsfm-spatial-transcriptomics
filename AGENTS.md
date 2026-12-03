@@ -52,3 +52,11 @@
     transfer helpers/tokens found in historical artifacts. Keep transfers finite,
     verify artifact hashes against an independently trusted source, and close
     temporary transfer connections when finished.
+
+17. Before selecting or carrying forward a sampler recipe, consult
+    docs/METHOD_STATUS.md and src/bsfm/method-status.json. Show the baseline and
+    experimental components in the resolved run specification; copying a prior
+    recipe, passing numerical tests, or committing code does not promote them.
+    Promotion requires a scoped evidence-backed decision and a register update.
+    New runner variants must extend component admission tests. Do not silently
+    change frozen jobs or reinterpret experimental results as canonical evidence.

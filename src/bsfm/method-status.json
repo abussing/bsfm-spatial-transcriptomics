@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "scope": "Component admission for the harmonic factor-model runner family; not a certification of posterior exploration. Research code may live on main without being promoted.",
+  "components": {
+    "canonical_conjugate_blocks": {
+      "status": "established",
+      "scope": "Inherited Gaussian loading, observation-noise and shrinkage algorithms; applicability depends on the supplied conditional precision.",
+      "correctness": "Canonical contracts and regression checks; see docs/decisions/BSFM_SAMPLER_ARCHITECTURE.md and tests/test_harmonic_canonical_reuse.py on the integration branch.",
+      "benefit": "Existing baseline, not proof that a new composite sampler mixes."
+    },
+    "px_alpha_refresh": {
+      "status": "established",
+      "scope": "Original auxiliary alpha refresh preserving physical B and F. This is NOT the optional physical scale draw.",
+      "correctness": "src/bsfm/sampler/px.py and the sampler architecture contract.",
+      "benefit": "Inherited baseline scope only."
+    },
+    "physical_loading_prior": {
+      "status": "established",
+      "scope": "Historical Gaussian MGP hierarchy on physical B=alpha*Lambda; model choice, not a performance guarantee.",
+      "correctness": "docs/decisions/BSFM_SAMPLER_ARCHITECTURE.md",
+      "benefit": "Baseline; not demonstrated optimal for all scenarios."
+    },
+    "harmonic_runner_schedule": {
+      "status": "experimental",
+      "scope": "Harmonic-family composite runner, including one conjugate cycle, PyMC NUTS and its recipe-specific warmup/recovery schedule; applies to its flat controls too.",
+      "correctness": "Checkpoint/conditional admission tests in docs/harmonic-factor.md; numerical checks have scoped validity.",
+      "benefit": "No blanket promotion of this complete sampler. Subcycle counts and warmup settings remain explicit comparisons, not universal winners."
+    },
+    "variance_nugget_split": {
+      "status": "experimental",
+      "scope": "Slice log nugget variance separately from the remaining NUTS block in variance coordinates.",
+      "correctness": "Declared conditional ordering and target checks in docs/harmonic-factor.md.",
+      "benefit": "Studied in flat conditional/full-Gibbs experiments; not established as uniformly superior or as a remedy for warp-direction failures."
+    },
+    "harmonic_warp": {
+      "status": "experimental",
+      "scope": "Spline conductivity, harmonic FEM, padded computational boundary and affine/range construction; a model change from the historical GP/SPDE warp.",
+      "correctness": "docs/harmonic-factor.md; preserved harmonic reference and derivative checks.",
+      "benefit": "Authorized research model; single-paint recovery does not establish full factor-model recovery."
+    },
+    "loading_paint_orbits": {
+      "status": "experimental",
+      "scope": "Optional pairwise physical loading/paint rotations AND GIG physical scale draws, enabled together by orbit_updates. Separate from original PX.",
+      "correctness": "Introduced in 6a695ce2643a77d92781e087c8d7a6d7d63f6904; exact density/Jacobian and invariant checks in harmonic.validate_orbits and docs/harmonic-factor.md.",
+      "benefit": "UNPROVEN. The four-chain pilot had RFrob 0.335480 without versus 0.467801 with orbits. Both mixing screens failed; treatment retention was unequal after a rewarm. This does not prove the kernel harmful or biased, but cannot justify promotion.",
+      "evidence": "Nov 30 matched continuation and saved-state scale audit; compact record in docs/METHOD_STATUS.md. Truth-assisted factor reweighting is not achieved inference."
+    },
+    "nugget_anchored_prior": {
+      "status": "experimental",
+      "scope": "Alternative A hierarchy on sqrt((1-zeta)/0.5)*B, including changed normalization and all affected conditionals. A statistical model change.",
+      "correctness": "docs/harmonic-factor.md and tests/test_harmonic_alternative_geometry.py; full-prior implementation on the integration branch.",
+      "benefit": "Recovery comparisons exist, with unresolved covariance mixing. Not the historical prior or a universally promoted replacement."
+    },
+    "feature_device_backend": {
+      "status": "experimental",
+      "scope": "Device adapter reusing canonical Fourier and Gaussian kernels; CPU/GPU feature or dense evaluation as explicitly configured.",
+      "correctness": "Integration commits 416a19e and 834b2e9; scoped CPU/GPU numerical, resource and restart evidence in docs/harmonic-factor.md on the integration branch.",
+      "benefit": "Numerical equivalence/performance evidence does not validate the statistical recipe or experimental moves it executes."
+    },
+    "fixed_smoothing_diagnostic": {
+      "status": "experimental",
+      "scope": "Hold supplied spline smoothing precisions fixed, removing them from NUTS; diagnostic model restriction.",
+      "correctness": "harmonic.fixed_smoothing and its reduced-coordinate tests on the integration branch.",
+      "benefit": "Diagnostic intervention only; not a default fitted model."
+    }
+  }
+}

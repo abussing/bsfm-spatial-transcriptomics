@@ -24,4 +24,5 @@ bsfm-sct-smoke = "bsfm.preprocessing.sct_smoke:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
+"bsfm" = ["method-status.json"]
 "bsfm.preprocessing" = ["sections.json", "*.R"]
