@@ -16,10 +16,14 @@ SCALE = 13.0
 
 
 def load_rule(path):
-    meta = json.loads(path.read_text())
-    a = {k: np.asarray(v, float) for k, v in meta['arrays'].items()}
-    assert a['omega'].shape == (392, 2)
-    np.testing.assert_allclose(a['weights'].sum(), 1., atol=2e-14, rtol=0)
+    # The external run specification authenticates the file. Reuse the
+    # canonical loader for dimensions, ordering, positivity and logical hashes.
+    import hashlib
+    from ..sampler.registry_rule import load_registry_rule
+    raw = path.read_bytes()
+    meta = json.loads(raw)
+    a = load_registry_rule(path, expected_sha256=hashlib.sha256(raw).hexdigest(),
+                           order=meta['order']).arrays
     # The canonical registry at nominal ell=.14 has spectral variance 4/.14^2,
     # i.e. SE length .07. The harmonic reference uses UNIT-SE coordinates z.
     # Convert that convention explicitly; never double the physical frequency.

@@ -26,15 +26,25 @@ class AlternativeTarget(FactorTarget):
         # Not sampled here, but retain the correct derivative for auditing.
         gn = (.5*self.loading_dimension-.5*np.exp(n)/self.c0*self.penalty
               +.5*(1-zeta)*ga-gb)
-        precision = np.exp(rho)
-        g[1] = .5*len(beta)-.5*precision*(beta@beta)-rho/4
-        g[5:] = -precision*beta
-        g[2:5] = -2*np.tanh(q[2:5])
+        if self.model == 'flat':
+            g[1] = -(q[1]-np.log(.18))/.25**2
+        else:
+            precision = np.exp(rho)
+            g[1] = .5*len(beta)-.5*precision*(beta@beta)-rho/4
+            g[5:] = -precision*beta
+            g[2:5] = -2*np.tanh(q[2:5])
         return float(sum(parts.values())), g, float(gn)
 
     def parts(self, q, n):
         s, rho, beta, v = q[0], q[1], q[5:], q[2:5]
         loga = .5*np.logaddexp(s, n)
+        if self.model == 'flat':
+            return dict(
+                loading_normalization=float(.5*self.loading_dimension*(n-np.log(self.c0))),
+                loading_quadratic=float(-.5*np.exp(n)/self.c0*self.penalty),
+                logalpha_prior=float(-.5*(loga-MU_LOG_ALPHA)**2/VAR_LOG_ALPHA),
+                zeta_prior_and_scale_jacobian=float(-2*np.logaddexp(0,n-s)-2*np.logaddexp(0,s-n)-np.log(2)),
+                range_prior=float(-.5*((q[1]-np.log(.18))/.25)**2))
         return dict(
             loading_normalization=float(.5*self.loading_dimension*(n-np.log(self.c0))),
             loading_quadratic=float(-.5*np.exp(n)/self.c0*self.penalty),

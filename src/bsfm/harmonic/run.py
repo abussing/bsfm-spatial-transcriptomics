@@ -222,7 +222,7 @@ class Runner:
         qgk=compute_qgk(s['loading'],self.sharing,self.c)
         s['phi']=sample_phi(qgk,self.loading_prior_scale(),s['tau'],self.c,self.g,self.k)
         s['delta'],s['tau']=sample_delta_tau(qgk,self.loading_prior_scale(),s['phi'],s['delta'],self.k,self.c,self.g)
-        s['loading'],s['eta'],s['alpha'],audit=refresh_alpha_gauge(s['loading'],s['eta'],s['alpha'],
+        s['loading'],s['eta'],s['alpha'],px_audit=refresh_alpha_gauge(s['loading'],s['eta'],s['alpha'],
             self.gauge,self.sharing,'harmonic_gibbs')
         for j in range(self.k):
             s['q'][j][0]=2*np.log(s['alpha'][j])+np.log(s['zeta'][j])
@@ -243,7 +243,7 @@ class Runner:
             self.emit('orbit_update',sweep=s['sweeps']+1,epoch=s['epoch'],**audit)
         s['sweeps']+=1;s['stage_sweeps']+=1
         self.emit('sweep',stage=s['stage'],sweep=s['sweeps'],epoch=s['epoch'],
-            seconds=time.perf_counter()-started,joint_eta_seconds=eta_seconds,px=audit,
+            seconds=time.perf_counter()-started,joint_eta_seconds=eta_seconds,px=px_audit,
             signal_rmse=float(np.sqrt(np.mean((self.Y-compute_Yhat(s['loading'],s['eta'],self.slices))**2))))
         if s['stage']=='production':
             s['retained']+=1;self.save_draw()

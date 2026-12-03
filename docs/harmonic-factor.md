@@ -764,3 +764,42 @@ the same factor, retunes that factor, starts a new retention epoch and preserves
 the earlier files. A short pilot that ends before two health windows cannot
 establish successful recovery from later deterioration. Numerical agreement,
 restart, full-Gibbs health, and scientific recovery are separate evidence.
+
+### Matched Fourier-budget experiments
+
+The harmonic rule adapter now delegates registry validation to
+`sampler.registry_rule.load_registry_rule`; order is explicit and no longer
+hard-coded to L14. The existing L14 arrays and unit-SE convention are unchanged.
+`feature_run` accepts per-task model, rule and input directory while preserving
+its checkpoint identity and complete-source/input authentication. The anchored
+loading prior also has an explicit stationary-flat branch: its range prior is
+exactly the original flat prior, and its loading normalization, penalty and
+nugget derivative use the same declared anchored hierarchy as harmonic.
+
+`budget_prepare` consumes an external simulation recipe and the authenticated
+harmonic basis. It generates ordinary exact-SE paints, separates a fixed
+coordinate-selected prediction set, runs canonical data-only GPINIT once per
+dataset, and seals hashes before fitting. Generating coefficients and responses
+are never selected for favorable recovery. Truth and held-out responses are
+excluded from the fitting manifest. Data, start seed, priors and adaptation
+schedule are shared across quadrature budgets; each chain adapts independently.
+
+`budget_predict` uses saved joint states and finite-feature Gaussian conditioning
+to average held-out smooth-expression conditional means. These are predictions,
+not draws of full predictive uncertainty. `budget_score` retains the existing
+joint-draw covariance scoring, adds all covariance-probe Rhat/ESS/MCSE, physical
+powers, local range-normalized distance and pullback-metric errors, matrix
+window comparisons and complete divergence/rewarm locations. Only the declared
+latest retention epoch is pooled; divergence-associated states are not filtered.
+The scoring bank and finite diagnostic budget must be explicit. Coverage over
+correlated entries of one dataset is not repeated-data calibration. Factor
+alignment is evaluation only, and covariance remains the primary estimand.
+Flat retains its stationary range prior; harmonic retains affine and smoothing
+priors. Comparisons concern these declared models, not a pure warp-only ablation.
+
+Feature approximation error is reported, not used as an automatic scientific
+stopping gate. Numerical implementation correctness remains required. Agreement
+between feature budgets is useful only alongside truth-based recovery and
+sampling diagnostics. The numerical budget interface, both prior branches and
+held-out conditioning have independent dense-reference tests. GPU restart and
+resource tests are required before a new external panel is admitted.

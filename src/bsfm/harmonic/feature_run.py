@@ -49,11 +49,15 @@ class FeatureRunner(FullPriorRunner):
 def make_runner(root,task,out=None,recipe=None):
     spec=verified_spec(root);rc=dict(spec['recipe'] if recipe is None else recipe)
     backend=spec['numerical_backend']
-    rc.update(prior_arm=task['arm'],c0=C0,basis_sha256=spec['input_hashes']['inputs/basis.npz'],
+    basis=spec.get('basis','inputs/basis.npz')
+    rc.update(prior_arm=task['arm'],c0=C0,basis_sha256=spec['input_hashes'][basis],
               numerical_backend=backend)
-    return FeatureRunner(root/'inputs',out or root/task['output'],root/spec['rule'],'harmonic',
+    model=task.get('model','harmonic')
+    if model not in ('flat','harmonic'):raise ValueError('Unknown spatial model')
+    return FeatureRunner(root/task.get('inputs','inputs'),out or root/task['output'],
+        root/task.get('rule',spec['rule']),model,
         task['seed'],rc,root/task['initial'] if task.get('initial') else None,arm=task['arm'],
-        basis=root/'inputs/basis.npz',basis_sha256=rc['basis_sha256'],**backend)
+        basis=root/basis,basis_sha256=rc['basis_sha256'],**backend)
 
 
 def main():

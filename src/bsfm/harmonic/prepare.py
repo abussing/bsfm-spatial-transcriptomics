@@ -11,7 +11,6 @@ import numpy as np
 from scipy.spatial.distance import cdist
 from .geometry import PDE
 from .target import SCALE, WIDTHS, load_rule, features
-from ..initialization import gp_svd
 
 
 def json_write(path, data):
@@ -94,6 +93,7 @@ def prepare(root, rule_path, *, nside=20, seed=2026112901):
         note='Designed informative pilot, not a general identifiability proof or repeated-data coverage study.')
     json_write(root/'simulation.json',rec)
     print('SIMULATION', json.dumps({k:rec[k] for k in ('cells','genes','factors','tqff_truth_relative_error')}),flush=True)
+    from ..initialization import gp_svd
     cfg=json.loads(gp_svd.CONFIG.read_text());cfg['threads']=1
     arrays, report = gp_svd.fit(data, factors=k,nfit=min(200,n//2),seed=seed+1,config=cfg)
     np.savez_compressed(root/'gpinit.npz',**arrays)
