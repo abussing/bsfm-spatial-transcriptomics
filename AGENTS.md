@@ -44,3 +44,11 @@
     Synthetic examples and fixed evidence needed to validate a method are allowed;
     they must not grow into an analysis diary. Update guidance in place.
     Preserve historical scientific provenance and existing checkpoint identities.
+
+16. Use cluster-approved Globus or SSH-based SCP/SFTP for file transfers. Do not
+    start HTTP/GET/PUT servers or other long-lived services on HPC login nodes,
+    including loopback-only services. Never put authentication secrets in process
+    arguments or downloadable directories. Do not restart or reuse retired
+    transfer helpers/tokens found in historical artifacts. Keep transfers finite,
+    verify artifact hashes against an independently trusted source, and close
+    temporary transfer connections when finished.
