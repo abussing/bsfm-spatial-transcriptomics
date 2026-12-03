@@ -47,6 +47,24 @@ class Runner:
     def make_pde(self):
         return PDE(self.data['slocs'],k=11)
 
+    def make_target(self):
+        return self.target_type(self.p,self.rule_arrays,self.g,self.c,self.model)
+
+    def joint_paint(self):
+        s=self.state
+        Cs=[t.covariance(q,n) for t,q,n in zip(self.targets,s['q'],s['logn'])]
+        return draw_joint_eta(self.rng,self.Y,s['loading'],s['alpha'],s['sigma2'],self.ids,Cs)
+
+    def make_orbit(self):
+        from .orbits import GaussianOrbits
+        s=self.state
+        omega=[t.covariance(q,n)/a**2 for t,q,n,a in zip(self.targets,s['q'],s['logn'],s['alpha'])]
+        return GaussianOrbits(omega,s['phi'],self.orbit_prior_tau(),self.sharing)
+
+    def saved_geometry(self,target,q,cells):
+        z,_,R,aux=target.geometry(q)
+        return z,R[np.ix_(cells,cells)],aux
+
     def loading_prior_scale(self):
         return self.state['alpha']
 
@@ -64,7 +82,8 @@ class Runner:
         self.slices=[slice(np.flatnonzero(self.ids==c)[0],np.flatnonzero(self.ids==c)[-1]+1) for c in range(self.c)]
         self.sharing=np.full(self.k,.2);self.ones=np.ones_like(self.Y);self.b=.25*np.var(self.Y,axis=1)
         self.p=self.make_pde()
-        self.targets=[self.target_type(self.p,load_rule(rule),self.g,self.c,model) for _ in range(self.k)]
+        self.rule_arrays=load_rule(rule)
+        self.targets=[self.make_target() for _ in range(self.k)]
         self.bank=dict(np.load(root/'bank.npz',allow_pickle=False))
         source=Path(__file__).parents[1]
         code={str(f.relative_to(source)):hashlib.sha256(f.read_bytes()).hexdigest()
@@ -196,9 +215,8 @@ class Runner:
         s=self.state;started=time.perf_counter()
         s['loading']=sample_Lambda_twostage(self.Y,s['eta'],s['sigma2'],self.ones,self.loading_prior_scale(),
             s['phi'],s['tau'],self.sharing,self.slices)
-        Cs=[t.covariance(q,n) for t,q,n in zip(self.targets,s['q'],s['logn'])]
         t0=time.perf_counter()
-        s['eta']=draw_joint_eta(self.rng,self.Y,s['loading'],s['alpha'],s['sigma2'],self.ids,Cs)
+        s['eta']=self.joint_paint()
         eta_seconds=time.perf_counter()-t0
         s['sigma2']=sample_sigma2_twostage(self.Y,compute_Yhat(s['loading'],s['eta'],self.slices),self.ones,2.,self.b)
         qgk=compute_qgk(s['loading'],self.sharing,self.c)
@@ -215,11 +233,8 @@ class Runner:
             if s['stage']=='production':s['windows'][j].append((st['acceptance'],st['divergence']))
         # A fully uncollapsed boundary: every factor's required eta refresh is complete.
         if self.recipe.get('orbit_updates', False):
-            from .orbits import GaussianOrbits
             began=time.perf_counter()
-            omega=[t.covariance(q,n)/a**2 for t,q,n,a in
-                   zip(self.targets,s['q'],s['logn'],s['alpha'])]
-            orbit=GaussianOrbits(omega,s['phi'],self.orbit_prior_tau(),self.sharing)
+            orbit=self.make_orbit()
             s['loading'],s['eta'],audit=orbit.update(s['loading'],s['eta'],s['alpha'],self.rng)
             for j in range(self.k):
                 self.context(j)
@@ -264,7 +279,7 @@ class Runner:
     def save_state(self,name):
         s=self.state;cells=self.bank['cells'];kernels=[];det=[];geometry=[]
         for j,t in enumerate(self.targets):
-            z,_,R,aux=t.geometry(s['q'][j]);kernels.append(R[np.ix_(cells,cells)])
+            z,part,aux=self.saved_geometry(t,s['q'][j],cells);kernels.append(part)
             if aux is not None:
                 geometry.append(z);det.append(t.pde.geom(aux[0]))
             else:geometry.append(z);det.append(dict(flips=0,min_det=1.))

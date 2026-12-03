@@ -658,3 +658,51 @@ The conditional fixes directions, correlations and noise while marginalizing
 paints and shrinkage. Comparing it with a changing-conditional chain is not a
 valid test of that chain's mixing. An independent sampler comparison would have
 to use this exact same conditional and is not part of this analysis.
+
+## Opt-in harmonic GPU numerical backend
+
+`bsfm.harmonic.feature_run` retains the harmonic full-prior model and PyMC
+NUTS lifecycle, one conjugate cycle, the nugget slice, MGP/PX, orbit moves,
+warmup/rewarm policy, and retained-output schema. Specify the original O or
+alternative A prior explicitly. This does not promote either experimental
+prior or make a claim about covariance recovery or mixing.
+
+The sparse harmonic FEM forward and adjoint remain on the CPU, on the same
+authenticated mesh/basis. TQFF construction, Gaussian factorizations and
+likelihood derivatives run in float64 on an explicitly selected JAX device.
+GPU requests fail if no GPU is available. With `representation=auto`, the
+likelihood factors the smaller of the cell and feature matrices; explicit
+`dense` and `feature` modes support crossover benchmarks. The dense reference
+is the same finite-feature covariance, not a change to an exact SE kernel.
+
+The joint paint update uses the canonical feature-PCG precision operator and
+block preconditioner, with cell-type Gaussian operations batched on device.
+It never constructs an nK-by-nK matrix. The distribution is unchanged under
+the finite-feature model, up to the declared linear-solve tolerance. The
+actual residual is recomputed after the solve and must satisfy the existing
+posterior-Mahalanobis RMS error bound (default 1e-10); failure raises an error.
+No residual failure is converted to a draw, jitter, or a model alteration.
+Gaussian random variates still come from the checkpointed NumPy generator.
+The factorization change alters random-number consumption, so CPU and GPU
+chains are not expected to be bitwise equal. Restart within a backend is tested.
+
+Orbit paint quadratics use Woodbury feature solves. Routine draw saves form
+only the declared scoring covariance submatrix, not a full cell covariance.
+Loading/noise/shrinkage/PX draws and NUTS tree building remain unchanged on
+the host. No n-by-m feature matrix is returned to the host each leapfrog;
+the bridge transfers cell coordinates and their gradients (n-by-2).
+
+Admission workflow: freeze source, inputs and numerical_backend in the
+external run-spec; run `feature_validate` against the dense reference. It
+checks both priors and changed Gibbs contexts, analytic gradients and finite
+differences, independent joint/single Gaussian conditional moments, orbit
+quadratics, full-sweep retention and process restart. Then benchmark 400,
+1,600, 3,200 and 10,000 cells with the same mesh and L14 rule, reporting initial
+compilation separately from synchronized repeated timing, PCG residuals and
+device memory. These are numerical/performance gates, not scientific mixing
+or real-data validation. Keep the external receipt with the tested environment.
+The code is a candidate until those gates pass; no GPU speedup is assumed.
+
+Device/timing references:
+https://docs.jax.dev/en/latest/async_dispatch.html
+https://docs.jax.dev/en/latest/_autosummary/jax.default_device.html
