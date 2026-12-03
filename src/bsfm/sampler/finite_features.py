@@ -1,4 +1,4 @@
-"""Frozen ordered L16 feature algebra. No exact-SE diagnostic enters this target."""
+"""Canonical ordered Fourier algebra; exact-SE diagnostics do not enter the target."""
 import jax
 jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
@@ -6,7 +6,17 @@ import jax.scipy.linalg as jsla
 import numpy as np
 
 
-def make_feature_kernel(omega, sqrt_weights):
+def make_feature_kernel(omega, sqrt_weights, *, parameterization="log_alpha_logit_zeta"):
+    """Build shared finite-feature value and gradient calculations.
+
+    The default retains the historical (log alpha, logit zeta) arithmetic.
+    With ``parameterization="log_variances"``, the two scalar arguments are
+    instead log spatial and log nugget variance. This avoids reconstructing
+    a tiny positive nugget by subtracting a rounded zeta from one.
+    Returned variance derivatives have the same meaning in either mode.
+    """
+    if parameterization not in ("log_alpha_logit_zeta", "log_variances"):
+        raise ValueError("Unknown Fourier parameterization")
     omega = jnp.asarray(omega, jnp.float64)
     sqrt_weights = jnp.asarray(sqrt_weights, jnp.float64)
     log_ell_eta_reference = jnp.log(jnp.asarray(.14, jnp.float64))
@@ -21,10 +31,16 @@ def make_feature_kernel(omega, sqrt_weights):
         return (phase, sin_phase, cos_phase, scale, features, current_omega)
 
     def likelihood_parts(wcell, log_alpha, logit_zeta, log_ell_eta, u, ct):
-        alpha2 = jnp.exp(2.0 * log_alpha)
-        zeta = jax.nn.sigmoid(logit_zeta)
-        nugget_variance = alpha2 * (1.0 - zeta)
-        smooth_variance = alpha2 * zeta
+        if parameterization == "log_variances":
+            smooth_variance = jnp.exp(log_alpha)
+            nugget_variance = jnp.exp(logit_zeta)
+            alpha2 = smooth_variance + nugget_variance
+            zeta = smooth_variance / alpha2
+        else:
+            alpha2 = jnp.exp(2.0 * log_alpha)
+            zeta = jax.nn.sigmoid(logit_zeta)
+            nugget_variance = alpha2 * (1.0 - zeta)
+            smooth_variance = alpha2 * zeta
         denominator = 1.0 + nugget_variance * u
         observation_weight = u / denominator
         sufficient = ct / denominator
@@ -50,10 +66,16 @@ def make_feature_kernel(omega, sqrt_weights):
 
     def collapsed_likelihood_value(wcell, log_alpha, logit_zeta, log_ell_eta, u, ct):
         """Independent value-only expression used to audit the hand gradient."""
-        alpha2 = jnp.exp(2.0 * log_alpha)
-        zeta = jax.nn.sigmoid(logit_zeta)
-        nugget_variance = alpha2 * (1.0 - zeta)
-        smooth_variance = alpha2 * zeta
+        if parameterization == "log_variances":
+            smooth_variance = jnp.exp(log_alpha)
+            nugget_variance = jnp.exp(logit_zeta)
+            alpha2 = smooth_variance + nugget_variance
+            zeta = smooth_variance / alpha2
+        else:
+            alpha2 = jnp.exp(2.0 * log_alpha)
+            zeta = jax.nn.sigmoid(logit_zeta)
+            nugget_variance = alpha2 * (1.0 - zeta)
+            smooth_variance = alpha2 * zeta
         denominator = 1.0 + nugget_variance * u
         observation_weight = u / denominator
         sufficient = ct / denominator

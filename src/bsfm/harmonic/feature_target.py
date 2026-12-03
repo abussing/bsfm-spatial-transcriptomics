@@ -6,6 +6,7 @@ from .target import FactorTarget, WIDTHS, SCALE
 from .alternative_geometry import AlternativeTarget
 from . import feature_backend as fb
 from .orbits import GaussianOrbits
+from ..sampler.canonical_fourier import canonical_fourier
 
 
 class FeatureTarget(FactorTarget):
@@ -16,6 +17,8 @@ class FeatureTarget(FactorTarget):
         self.device=fb.device_for(platform)
         self.representation=representation
         self.domega=self.put(self.omega);self.dweights=self.put(self.weights)
+        self.canonical_features,self.canonical_value,self.canonical_gradient = canonical_fourier(
+            self.omega,self.weights,self.device)
         self.feature_key=None;self.feature_cache=None
         self.timings=dict(geometry_seconds=0.,gaussian_seconds=0.,adjoint_seconds=0.)
 
@@ -37,7 +40,7 @@ class FeatureTarget(FactorTarget):
             H,taux=self.pde.tensors(q[5:],True)
             W,lu,_=self.pde.solveH(H);w=self.pde.P@W
             z=w@A.T*SCALE;aux=(W,w,A,lu,taux)
-        phi=fb.features(self.put(z),self.domega,self.dweights)
+        phi=self.canonical_features(self.put(z))
         # No full N x N correlation is cached or transferred here.
         self.feature_key=key.copy();self.feature_cache=(z,phi,aux)
         self.timings['geometry_seconds']+=time.perf_counter()-began
@@ -63,13 +66,19 @@ class FeatureTarget(FactorTarget):
         prior,gp,gn=self.prior(q,n)
         args=(phi,self.put(q[0]),self.put(n),self.du,self.dct)
         if not gradient:
-            value=float((fb.dense_value if kind=='dense' else fb.feature_value)(*args))+prior
+            val=(fb.dense_value(*args) if kind=='dense' else
+                 self.canonical_value(self.put(z),*args[1:]))
+            value=float(val)+prior
             if not np.isfinite(value):raise FloatingPointError('Nonfinite Gaussian value')
             self.timings['gaussian_seconds']+=time.perf_counter()-began
             self.seconds+=time.perf_counter()-started
             return value
-        val,gphi,gs,gnl=(fb.dense_gradient if kind=='dense' else fb.feature_gradient)(*args)
-        gz=np.asarray(fb.coordinate_gradient(phi,gphi,self.domega))
+        if kind=='dense':
+            val,gphi,gs,gnl=fb.dense_gradient(*args)
+            gz=np.asarray(fb.coordinate_gradient(phi,gphi,self.domega))
+        else:
+            val,gz,gs,gnl=self.canonical_gradient(self.put(z),*args[1:])
+            gz=np.asarray(gz)
         value=float(val)+prior;gp[0]+=float(gs);gn+=float(gnl)
         self.timings['gaussian_seconds']+=time.perf_counter()-began;began=time.perf_counter()
         if self.model=='flat':gp[1]-=np.sum(gz*z)

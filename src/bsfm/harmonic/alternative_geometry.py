@@ -7,10 +7,6 @@ from pathlib import Path
 import numpy as np
 from scipy.special import expit
 from .target import FactorTarget
-from . import frozen_geometry as fg
-from .native_audit import prior_parts
-from .geometry_reweight import independent_loading_check
-from .scale_audit import dump
 from ..sampler.contracts import MU_LOG_ALPHA, VAR_LOG_ALPHA
 
 
@@ -59,6 +55,7 @@ class AlternativeTarget(FactorTarget):
 
 
 def prepare(root):
+    from . import frozen_geometry as fg
     original, c = fg.prepare(root)
     assert c['spec']['alternative_c0'] == .5
     assert original.loading_dimension == c['spec']['loading_dimension']
@@ -69,6 +66,8 @@ def prepare(root):
 
 
 def diagnostics(t,c,q):
+    from . import frozen_geometry as fg
+    from .native_audit import prior_parts
     row, rb = fg.diagnostics(t,c,q,prior_fn=lambda target,q,n:target.parts(q,n))
     delta,_ = t.correction(q)
     parts = prior_parts(c['original_target'],q,t.nugget)
@@ -79,6 +78,9 @@ def diagnostics(t,c,q):
 
 
 def validate(root):
+    from . import frozen_geometry as fg
+    from .geometry_reweight import independent_loading_check
+    from .scale_audit import dump
     t,c=prepare(root);o=c['original_target'];records=[];s=c['spec']
     assert s['initial_transitions']==500 and s['retained_transitions']==500
     assert len(s['tasks'])==4 and all(x['policy']=='fresh' for x in s['tasks'])
@@ -127,6 +129,7 @@ def validate(root):
 
 
 if __name__=='__main__':
+    from . import frozen_geometry as fg
     ap=argparse.ArgumentParser();ap.add_argument('root',type=Path);ap.add_argument('mode');args=ap.parse_args()
     signal.signal(signal.SIGTERM,fg.stop);signal.signal(signal.SIGUSR1,fg.stop)
     if args.mode=='validate':validate(args.root)

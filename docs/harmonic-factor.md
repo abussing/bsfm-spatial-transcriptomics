@@ -721,3 +721,46 @@ available as the finite-feature numerical reference.
 Device/timing references:
 https://docs.jax.dev/en/latest/async_dispatch.html
 https://docs.jax.dev/en/latest/_autosummary/jax.default_device.html
+
+
+### Canonical reuse and the harmonic interfaces
+
+The harmonic runner is not a replacement implementation of all Gibbs blocks.
+The following boundaries identify what is inherited and what needs its own
+validation. The original SPDE sampler remains available and unchanged in behavior.
+
+| Calculation | Reused implementation | Harmonic/device boundary and evidence |
+| --- | --- | --- |
+| Loading and gene-noise draws | `sampler.conjugate` | Same functions; alternative-prior precision is supplied explicitly. Layer 1 tests cover conditional arithmetic, RNG and PX contracts. |
+| Local/global shrinkage | `sampler.shrinkage` | Same functions; O and A use their declared loading-prior scale. Full-prior validation checks both models. |
+| PX refresh | `sampler.px` | Direct call; physical covariance and signal invariants retained. |
+| Factor sufficient statistics | `sampler.factor_statistics.sufficient_statistics` | Direct call on the current residual, loadings and noise. No saved conditional is substituted. |
+| Fourier construction and collapsed likelihood | `sampler.finite_features.make_feature_kernel` | `sampler.canonical_fourier` fixes the reference range because harmonic coordinates already contain the affine/range transformation, and restores the conditional-constant density term used by the dense reference. |
+| Single paint conditional | `sampler.factor_statistics.sample_single_eta` | Its NumPy arithmetic is translated to JAX in `sampler.gaussian_device.single_paint`; matched-innovation and independent moment tests are required. |
+| Joint paint precision, preconditioner and PCG | `sampler.joint_eta_kernels` | Original functions are imported directly. The new device wrapper batches cell-type statistics and K-by-K nugget solves, and verifies the actual final residual. Tests compare its Gaussian law with both the canonical draw and an independent dense conditional. |
+| Nugget slice | `sampler.flat_method_audit.slice_one` | Direct call, with harmonic priors supplied by the current target. |
+| Harmonic geometry, smoothing and orbit moves | `harmonic.geometry`, target/prior and orbit modules | Retained harmonic-study implementation; these are not inherited SPDE tests. Dense target, adjoint, prior, orbit and full-sweep restart checks remain necessary. |
+| NUTS and adaptation | `harmonic.backend` | Retained PyMC NUTS with a dense adapted mass matrix from the harmonic study, not the SPDE runner's BlackJAX backend. Context cache is cleared each transition; sampling state and RNG are checkpointed. No new integrator is implemented. |
+
+The Fourier factory now accepts an opt-in `parameterization="log_variances"`.
+The existing default branch retains its original log-alpha/logit-zeta arithmetic.
+The new branch supplies the two positive variances directly to the same
+likelihood algebra, avoiding loss of a tiny nugget in `1 - sigmoid(logit_zeta)`.
+The port provenance table records this extension; historical source identities
+and regression fixtures remain unchanged. There is no covariance, prior or
+coordinate change in the harmonic model. Both value and analytic-gradient paths
+use the same explicit variances. Tests include a log nugget variance of -45.
+
+For small N, the optional dense Gaussian calculation is the same TQFF kernel
+and is independently checked against the feature calculation. It is not a
+dense nK joint factor draw. `harmonic.feature_backend` is a compatibility import
+module; the reusable Gaussian device calculations live in `sampler`.
+
+The stage controller also remains the harmonic runner's controller. It is not
+certified merely by the older BlackJAX controller tests. The recipe explicitly
+sets provisional adaptation, full-Gibbs settling, final adaptation, window sizes,
+cooldown, and resource limits. Rewarming requires consecutive bad windows for
+the same factor, retunes that factor, starts a new retention epoch and preserves
+the earlier files. A short pilot that ends before two health windows cannot
+establish successful recovery from later deterioration. Numerical agreement,
+restart, full-Gibbs health, and scientific recovery are separate evidence.
