@@ -10,6 +10,9 @@ from . import feature_backend as fb
 
 
 class FeatureRunner(FullPriorRunner):
+    def method_components(self):
+        return super().method_components() + ("feature_device_backend",)
+
     def __init__(self,*args,platform,representation='auto',**kwargs):
         self.platform=platform;self.representation=representation
         self.device=fb.device_for(platform)

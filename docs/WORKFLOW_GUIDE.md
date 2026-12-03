@@ -5,6 +5,11 @@ groups and genes, prepare the mesh and response, initialize, fit, and summarize
 saved draws. Recipes provide inputs and settings; the methods remain shared.
 Analysis results and execution histories belong outside the guidebook.
 
+Before selecting a sampler composition, read the [component status register](METHOD_STATUS.md).
+Passing numerical checks does not promote an experimental recipe. Future
+harmonic-family runs require an explicit component declaration; see that register
+for preflight, checkpoint receipts and the unchanged historical sampler boundary.
+
 ## Canonical route for a new dataset
 
 Declare the population, modeling groups, response units, gene-selection criteria,

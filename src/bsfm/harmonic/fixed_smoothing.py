@@ -68,6 +68,9 @@ class FixedSmoothingKernel:
 
 
 class FixedSmoothingRunner(FullPriorRunner):
+    def method_components(self):
+        return super().method_components() + ("fixed_smoothing_diagnostic",)
+
     def __init__(self,*args,fixed_log_precision,**kwargs):
         self.fixed_log_precision=np.asarray(fixed_log_precision,float)
         if not np.isfinite(self.fixed_log_precision).all():raise ValueError('Nonfinite fixed precision')

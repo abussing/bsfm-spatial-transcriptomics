@@ -34,6 +34,9 @@ def prior_delta(B, zeta, phi, tau, sharing):
 
 
 class FullPriorRunner(Runner):
+    def method_components(self):
+        return super().method_components()
+
     def __init__(self, *args, arm, basis, basis_sha256, **kwargs):
         if arm not in ('O','A'):
             raise ValueError('Explicit original O or alternative A required')

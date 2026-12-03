@@ -138,6 +138,12 @@ profile; conditional optimization does not establish full posterior bias.
 
 ## Experimental exact loading/paint orbit augmentation
 
+**Status: experimental; sampling benefit unproven.** The correctness gates below
+do not establish a performance improvement. See the [status register](METHOD_STATUS.md)
+for the unfavorable matched pilot, its limitations and mandatory explicit
+selection in future launches. The original alpha/PX refresh is a separate move.
+
+
 An opt-in `orbit_updates` recipe appends one pass over every factor pair and
 one scale draw per factor after all collapsed transitions and their paint
 refreshes complete. Other Gibbs kernels, harmonic NUTS, priors, features and
