@@ -55,6 +55,28 @@ they do not establish the independent benefit of orbits. Keeping a method fixed
 for a comparison is not promotion. Existing frozen jobs and results keep their
 original specification and must be described accordingly.
 
+## Outstanding evidence: effect of the optional orbit moves
+
+The user explicitly wants the effect on Gibbs performance measured before these
+moves are considered for future defaults. A feature-budget comparison with orbits
+enabled throughout does not answer that question. Preserve the running frozen
+panel; this record does not authorize or launch an additional sampling batch.
+
+The required comparison is matched orbit-on versus orbit-off, for both flat and
+harmonic models. Keep the original alpha/PX refresh, statistical prior, data,
+initialization, feature rule, warmup/recovery policy and stopping rules matched.
+Use replicated starts/seeds; equal seed labels do not guarantee matched random
+trajectories after different kernels consume random numbers. Compare actual
+inference-covariance RFrob/cosine and intervals, between-chain matrix disagreement,
+R-hat/ESS/MCSE, covariance movement, divergences, leapfrogs and total cost including
+rewarm time. Preserve the same retention rules and report their consequences.
+
+Measure the direction and size of the effect rather than presupposing harm or
+benefit. The existing flag bundles rotations and physical scale draws, so an
+on/off contrast estimates their combined effect. Separate attribution would
+require separately validated switches and a rotation-by-scale comparison; it
+cannot be inferred from the combined contrast. This evidence remains outstanding.
+
 ## Required selection for future harmonic-family runs
 
 The common `harmonic.run.Runner` constructor derives selected components from the
