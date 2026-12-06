@@ -49,3 +49,33 @@ if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
             fn(); print('PASS', name)
+
+
+def test_rho_fixed_view_is_the_target_with_rho_held_fixed():
+    from bsfm.velocity.smoothing import RhoFixedView
+    t = target()
+    rng = np.random.default_rng(3)
+    q = np.r_[-.3, t.rho_mean + .4, .1, -.05, .2, rng.normal(0, .3, t.dimension - 5)]
+    view = RhoFixedView(t, q[1])
+    r = view.reduced(q)
+    np.testing.assert_array_equal(view.full(r), q)
+    v, g = t.value_gradient(q); vr, gr = view.value_gradient(r)
+    assert v == vr and np.array_equal(np.delete(g, 1), gr)
+    assert view.value_gradient(r, gradient=False) == t.value_gradient(q, gradient=False)
+
+
+def test_rho_given_u_samples_the_exact_conditional():
+    from bsfm.velocity.smoothing import rho_given_u
+    t = target()
+    rng = np.random.default_rng(4)
+    q = np.r_[-.3, t.rho_mean, .1, -.05, .2, rng.normal(0, .5, t.dimension - 5)]
+    grid = np.linspace(q[1] - 8, q[1] + 8, 801)
+    lp = np.array([t.value_gradient(np.r_[q[0], g, q[2:]], gradient=False) for g in grid])
+    p = np.exp(lp - lp.max()); p /= p.sum()
+    mean = float(grid @ p); sd = float(np.sqrt(((grid - mean) ** 2) @ p))
+    x, draws = q.copy(), []
+    for _ in range(1200):
+        x, _ = rho_given_u(t, x, rng); draws.append(x[1])
+        assert np.array_equal(x[[0, 2, 3, 4]], q[[0, 2, 3, 4]]) and np.array_equal(x[5:], q[5:])   # only rho moves
+    draws = np.array(draws[100:])
+    assert abs(draws.mean() - mean) < .15 * sd and abs(draws.std() / sd - 1) < .15
