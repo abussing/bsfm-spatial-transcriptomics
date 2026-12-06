@@ -1,0 +1,143 @@
+"""Collapsed BSFM factor conditional with the velocity-field warp (experimental).
+
+Same collapsed structure and the same loading/PX, Beta(2,2) zeta and log-alpha prior terms
+as bsfm.harmonic.target.FactorTarget; only the geometry and its prior differ.
+
+NUTS position q = [log spatial variance s, rho = log lambda, 3 bounded affine coordinates,
+                   u (2*q non-centered velocity coefficients)].
+Velocity coefficients (per component):  penalized modes  beta_j = u_j / sqrt(lambda * p_j),
+quadratic (m = 3 null-space) fields  beta = QUAD_SD * u.  Prior: u ~ N(0, I) (non-centered,
+so lambda enters only through this map), rho ~ N(rho_mean, rho_sd^2), affine as in harmonic.
+Kernel: unit-range squared exponential on z = SCALE * A * phi(s); engine 'dense' is exact.
+"""
+import time
+import numpy as np
+from scipy.linalg import cho_factor, cho_solve
+from scipy.special import expit
+from scipy.spatial.distance import cdist
+from ..sampler.contracts import MU_LOG_ALPHA, VAR_LOG_ALPHA
+from .geometry import SCALE
+
+WIDTHS = np.array([1.5, 2.5, 1.5])
+QUAD_SD = 1.0
+
+
+class VelocityFactorTarget:
+    def __init__(self, geometry, genes, types, rho_mean=np.log(100.), rho_sd=2.5, engine='dense'):
+        self.g = geometry
+        self.q_coef = geometry.q
+        self.loading_dimension = genes * types
+        self.rho_mean, self.rho_sd = float(rho_mean), float(rho_sd)
+        self.engine = engine
+        if engine != 'dense':
+            raise NotImplementedError('Only the exact dense engine is implemented in this module')
+        b = geometry.basis
+        self.p = np.r_[b.penalty, np.ones(b.n_quadratic)]           # per-mode penalty (quadratic: unused)
+        self.pen_mask = np.r_[np.ones(b.n_penalized, bool), np.zeros(b.n_quadratic, bool)]
+        self.dimension = 2 + 3 + 2 * self.q_coef
+        self.nugget = np.log(.5)
+        self.u = self.ct = self.penalty = None
+        self.geometry_key = None
+        self.cache = None
+        self.calls = 0
+        self.seconds = 0.
+
+    # ---- parameter maps -------------------------------------------------------------
+    def coefficients(self, q):
+        """beta (2*q) and d beta / d u (diagonal) and d beta / d rho from the NUTS position."""
+        rho, u = q[1], np.asarray(q[5:]).reshape(2, self.q_coef)
+        lam = np.exp(rho)
+        scale = np.where(self.pen_mask, 1. / np.sqrt(lam * self.p), QUAD_SD)
+        beta = u * scale[None]
+        dbeta_drho = np.where(self.pen_mask[None], -.5 * beta, 0.)
+        return beta.ravel(), np.tile(scale, 2), dbeta_drho.ravel()
+
+    @staticmethod
+    def affine(q):
+        a, c, d = WIDTHS * np.tanh(q[2:5])
+        return np.array([[np.exp(a), 0.], [c, np.exp(d)]])
+
+    # ---- Gibbs context (identical contract to the harmonic target) -------------------
+    def set_context(self, u, ct, penalty, nugget):
+        self.u, self.ct = np.asarray(u).copy(), np.asarray(ct).copy()
+        self.penalty, self.nugget = float(penalty), float(nugget)
+        assert self.u.min() > 0 and np.isfinite(self.ct).all()
+
+    def geometry(self, q):
+        key = np.asarray(q[1:])
+        if self.geometry_key is not None and np.array_equal(key, self.geometry_key):
+            return self.cache
+        beta, _, _ = self.coefficients(q)
+        A = self.affine(q)
+        w = self.g.cells(beta)
+        z = SCALE * w @ A.T
+        R = np.exp(-.5 * cdist(z, z, 'sqeuclidean'))
+        self.geometry_key = key.copy()
+        self.cache = (z, None, R, (beta, w, A))
+        return self.cache
+
+    # ---- prior --------------------------------------------------------------------------
+    def prior(self, q, n):
+        s = q[0]
+        loga = .5 * np.logaddexp(s, n)
+        zeta = expit(s - n)
+        a2 = np.exp(2 * loga)
+        value = (self.loading_dimension * loga - .5 * a2 * self.penalty
+                 - .5 * (loga - MU_LOG_ALPHA) ** 2 / VAR_LOG_ALPHA
+                 - 2 * np.logaddexp(0., n - s) - 2 * np.logaddexp(0., s - n) - np.log(2.))
+        ga = self.loading_dimension - a2 * self.penalty - (loga - MU_LOG_ALPHA) / VAR_LOG_ALPHA
+        gb = 2. - 4 * zeta
+        g = np.zeros_like(q, dtype=float)
+        g[0] = .5 * zeta * ga + gb
+        gn = .5 * (1 - zeta) * ga - gb
+        rho, u = q[1], q[5:]
+        value += -.5 * u @ u - .5 * ((rho - self.rho_mean) / self.rho_sd) ** 2
+        g[5:] = -u
+        g[1] = -(rho - self.rho_mean) / self.rho_sd ** 2
+        v = q[2:5]
+        value += np.sum(2 * (np.log(2) - abs(v) - np.log1p(np.exp(-2 * abs(v)))))
+        g[2:5] = -2 * np.tanh(v)
+        return float(value), g, float(gn)
+
+    # ---- collapsed conditional ------------------------------------------------------
+    def value_gradient(self, q, *, nugget=None, gradient=True):
+        started = time.perf_counter()
+        self.calls += 1
+        q = np.asarray(q, float)
+        n = self.nugget if nugget is None else float(nugget)
+        z, _, R, (beta, w, A) = self.geometry(q)
+        vs, vn = np.exp(q[0]), np.exp(n)
+        V = vs * R + np.diag(vn + 1 / self.u)
+        cf = cho_factor(V, lower=True, check_finite=False)
+        observation = self.ct / self.u
+        b = cho_solve(cf, observation, check_finite=False)
+        ll = -.5 * observation @ b - np.log(np.diag(cf[0])).sum()
+        prior, gp, gn = self.prior(q, n)
+        value = float(ll + prior)
+        if not gradient:
+            self.seconds += time.perf_counter() - started
+            return value
+        inverse = cho_solve(cf, np.eye(len(z)), check_finite=False)
+        M = .5 * (np.outer(b, b) - inverse)
+        gp[0] += vs * np.sum(M * R)
+        gn += vn * np.trace(M)
+        MR = M * R
+        gz = -2 * vs * (MR.sum(1)[:, None] * z - MR @ z)          # d ll / d z
+        gaff = SCALE * np.array([np.sum(gz[:, 0] * w[:, 0]) * A[0, 0],
+                                 np.sum(gz[:, 1] * w[:, 0]),
+                                 np.sum(gz[:, 1] * w[:, 1]) * A[1, 1]])
+        gp[2:5] += gaff * WIDTHS * (1 - np.tanh(q[2:5]) ** 2)
+        gbeta = self.g.cells_vjp(beta, SCALE * gz @ A)
+        _, dbu, dbr = self.coefficients(q)
+        gp[5:] += gbeta * dbu
+        gp[1] += gbeta @ dbr
+        if not np.isfinite(value) or not np.isfinite(gp).all():
+            raise FloatingPointError('Nonfinite velocity conditional; no silent fallback')
+        self.last_nugget_gradient = float(gn)
+        self.seconds += time.perf_counter() - started
+        return value, gp
+
+    def covariance(self, q, n, *, normalized=False):
+        R = self.geometry(q)[2]
+        C = np.exp(q[0]) * R + np.exp(n) * np.eye(len(R))
+        return C / np.exp(np.logaddexp(q[0], n)) if normalized else C
