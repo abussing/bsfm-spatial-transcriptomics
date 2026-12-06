@@ -9,10 +9,11 @@ from bsfm.velocity import torus
 FIX = Path(__file__).parent / 'fixtures' / 'velocity_basis'
 
 
-def pair(seed=0, ncell=150, scale=.6):
+def pair(seed=0, ncell=600, scale=.45):
+    # Torus features only pay off with fewer features than cells, so test on enough cells
+    # (uniform inside the fixture's basis box) that the low-rank form is actually used.
     basis = ThinPlateBasis(FIX / 'k16_m3')
-    s = np.loadtxt(FIX / 'cells.csv', delimiter=',', skiprows=1)
-    rng = np.random.default_rng(seed); s = s[rng.choice(len(s), ncell, replace=False)]
+    rng = np.random.default_rng(seed); s = rng.uniform(-.47, .47, (ncell, 2))
     g = VelocityGeometry(s, basis)
     dense = VelocityFactorTarget(g, genes=10, types=2, engine='dense')
     tor = VelocityFactorTarget(g, genes=10, types=2, engine='torus')
@@ -44,6 +45,7 @@ def test_observation_form_equals_woodbury_both_shapes():
 
 def test_torus_matches_dense_value_and_gradient():
     dense, tor, q = pair()
+    assert tor.torus_active and 2 * len(tor.idx) + 1 < 600
     vd, gd = dense.value_gradient(q); vt, gt = tor.value_gradient(q)
     assert abs(vt - vd) < 2e-3
     np.testing.assert_allclose(gt, gd, atol=5e-3 * (1 + np.abs(gd).max()), rtol=0)
@@ -56,6 +58,7 @@ def test_box_follows_dilation_without_ghosts():
     # Grow the global scale after fixing the index set: coverage must stay >= PAD (box follows),
     # accuracy degrades only through reach (frequency truncation), never through wrap-around.
     dense, tor, q = pair(scale=.45)
+    assert tor.torus_active
     for factor in (1.0, 1.25, 1.5):
         qq = q.copy(); A = np.array([np.log(.45 * factor), .1, np.log(.45 * factor)])
         qq[2:5] = np.arctanh(A / np.array([1.5, 2.5, 1.5]))
@@ -64,6 +67,21 @@ def test_box_follows_dilation_without_ghosts():
         diff = abs(tor.value_gradient(qq, gradient=False) - dense.value_gradient(qq, gradient=False))
         if cert['reach'] >= 4.0:
             assert diff < 5e-3, (factor, cert, diff)
+
+
+def test_feature_heavy_reference_uses_exact_dense_kernel():
+    dense, tor, q = pair(ncell=120)
+    assert tor.torus_active is False and tor.idx is None
+    vd, gd = dense.value_gradient(q); vt, gt = tor.value_gradient(q)
+    assert vt == vd and np.array_equal(gt, gd)
+    assert tor.torus_certificates(q)['exact_dense']
+
+
+def test_index_size_is_known_before_allocation():
+    dense, tor, q = pair()
+    beta, _, _ = tor.coefficients(q); wz0 = SCALE * tor.g.cells(beta)
+    n = torus.lattice_radius(wz0, tor.affine(q))
+    assert 2 * len(tor.idx) + 1 <= torus.feature_count(n)
 
 
 if __name__ == '__main__':

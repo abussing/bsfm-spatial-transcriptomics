@@ -37,6 +37,7 @@ class VelocityFactorTarget:
             raise ValueError(f'Unknown likelihood engine {engine!r}')
         self.engine = engine
         self.idx = None
+        self.torus_active = None                                      # set by prepare_torus
         b = geometry.basis
         self.p = np.r_[b.penalty, np.ones(b.n_quadratic)]           # per-mode penalty (quadratic: unused)
         self.pen_mask = np.r_[np.ones(b.n_penalized, bool), np.zeros(b.n_quadratic, bool)]
@@ -67,10 +68,21 @@ class VelocityFactorTarget:
 
     # ---- torus engine -----------------------------------------------------------------
     def prepare_torus(self, q_reference, reach=_torus.REACH):
-        """Fix the torus index set at a reference state (e.g. the initial / LAML state)."""
+        """Fix the torus index set at a reference state (e.g. the initial / LAML state).
+
+        If the reference needs at least as many features as there are cells, the low-rank form
+        has no advantage over the exact n x n kernel, so this factor uses the dense engine
+        (`self.torus_active` is False) until the next reference is taken."""
         beta, _, _ = self.coefficients(q_reference)
         wz0 = SCALE * self.g.cells(beta)
-        self.idx = _torus.index_set(wz0, self.affine(q_reference), reach)
+        A0 = self.affine(q_reference)
+        self.geometry_key = None
+        radius = _torus.lattice_radius(wz0, A0, reach) if np.isfinite(wz0).all() and np.isfinite(A0).all() else np.inf
+        if not np.isfinite(radius) or _torus.feature_count(radius) >= len(wz0):
+            self.torus_active = False; self.idx = None
+            return
+        self.torus_active = True
+        self.idx = _torus.index_set(wz0, A0, reach)
         idx = jnp.asarray(self.idx); P, nodes, flow = self.g._P, self.g._nodes, self.g._flow
         mask = jnp.asarray(self.pen_mask); pvec = jnp.asarray(self.p); qc = self.q_coef
         widths = jnp.asarray(WIDTHS); quad_sd = self.quad_sd
@@ -93,6 +105,8 @@ class VelocityFactorTarget:
         self.geometry_key = None
 
     def torus_certificates(self, q):
+        if not self.torus_active:
+            return dict(coverage=float('inf'), reach=float('inf'), features=0, exact_dense=True)
         wz, A = self._torus_warped(jnp.asarray(q, float))
         wz, A = np.asarray(wz), np.asarray(A)
         return _torus.certificates(wz @ A.T, wz, A, self.idx)
@@ -111,7 +125,7 @@ class VelocityFactorTarget:
         A = self.affine(q)
         w = self.g.cells(beta)
         z = SCALE * w @ A.T
-        if self.engine == 'torus':
+        if self.engine == 'torus' and self.torus_active:
             phi = np.asarray(_torus.features(jnp.asarray(SCALE * w), jnp.asarray(A), jnp.asarray(self.idx)))
             R = phi @ phi.T
         else:
@@ -151,8 +165,9 @@ class VelocityFactorTarget:
         q = np.asarray(q, float)
         n = self.nugget if nugget is None else float(nugget)
         if self.engine == 'torus':
-            if self.idx is None:
+            if self.torus_active is None:
                 raise RuntimeError('prepare_torus(q_reference) must be called before using the torus engine')
+        if self.engine == 'torus' and self.torus_active:
             obs = self.ct / self.u
             prior, gp, gn = self.prior(q, n)
             if not gradient:

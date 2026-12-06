@@ -12,6 +12,9 @@ number of features never changes. Two properties keep the approximation clean wh
 
 So wrap-around images stay >= PAD correlation lengths away (error ~ exp(-PAD^2/2)), and the only
 remaining error is frequency truncation, reported per state by `certificates` (reach).
+Features only pay off when there are fewer of them than cells: a reference state that would need
+at least as many features as cells is better served by the exact dense kernel (the target then
+uses it for that factor, see VelocityFactorTarget.prepare_torus).
 The likelihood is exact for the feature covariance vs Phi Phi^T + diag(vn + 1/u): Woodbury in
 feature space when there are fewer features than cells, an n x n Cholesky otherwise.
 """
@@ -32,11 +35,21 @@ def periods(wz, Ai):
     return soft_extent(wz) * (1 + MARGIN) + PAD * jnp.sqrt(jnp.sum(Ai ** 2))
 
 
-def index_set(wz0, A0, reach=REACH):
-    """Fixed half-plane elliptical lattice index set, isotropic, sized at a reference state."""
+def lattice_radius(wz0, A0, reach=REACH):
+    """Radius n of the index set needed for `reach` at a reference state."""
     A0 = np.asarray(A0); P = np.asarray(periods(jnp.asarray(wz0), jnp.linalg.inv(jnp.asarray(A0))))
     smax = np.linalg.svd(A0, compute_uv=False)[0]
-    n = int(np.ceil(reach * P.max() * smax / (2 * np.pi)))
+    return int(np.ceil(reach * P.max() * smax / (2 * np.pi)))
+
+
+def feature_count(n):
+    """Upper bound on 2 * |index set| + 1 for lattice radius n (half disc of radius n)."""
+    return int(np.pi * (n + 1) ** 2 + 1)
+
+
+def index_set(wz0, A0, reach=REACH):
+    """Fixed half-plane elliptical lattice index set, isotropic, sized at a reference state."""
+    n = lattice_radius(wz0, A0, reach)
     I, J = np.meshgrid(np.arange(0, n + 1), np.arange(-n, n + 1), indexing='ij'); I, J = I.ravel(), J.ravel()
     keep = ((I > 0) | ((I == 0) & (J > 0))) & ((I / n) ** 2 + (J / n) ** 2 <= 1)
     return np.c_[I[keep], J[keep]].astype(float)
