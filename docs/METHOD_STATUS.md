@@ -18,6 +18,8 @@ it without numerical dependencies with `python -m bsfm.method_status`.
 | Pairwise rotations + physical GIG scale draws (`orbit_updates`) | Experimental; benefit unproven | Correctness checks passed, but the available matched pilot does not establish improved inference |
 | Harmonic feature/device backend | Experimental integration with scoped numerical validation | Reuses canonical numerical kernels; does not promote the surrounding statistical choices |
 | Fixed smoothing | Experimental diagnostic | A restriction for a declared comparison, not the normal fitted model |
+| Velocity-field warp and its runner ([details](velocity-factor.md)) | Experimental | New per-factor warp model on the harmonic runner's schedule; numerical and resume checks only, no recovery or mixing evidence under MCMC |
+| Torus Fourier-feature engine for the velocity warp | Experimental numerical approximation | Certified per state against frequency truncation; agreement with the dense engine does not validate the statistical recipe |
 
 The [historical architecture decision](decisions/BSFM_SAMPLER_ARCHITECTURE.md)
 records the baseline. Its original PX refresh preserves physical B and F. The

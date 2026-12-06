@@ -1,0 +1,165 @@
+# Experimental velocity-warp factor sampler
+
+This opt-in extension replaces the harmonic conductivity warp with a per-factor
+velocity-field (flow) warp. It is a model change and an experiment, not a promoted
+method. The Gibbs composition is otherwise the harmonic runner's, unchanged:
+type-specific loadings, gene noise, sharing .2, MGP, exact PX, sufficient
+statistics, the stepped-out nugget slice, PyMC NUTS with a full metric, provisional
+adaptation, settling, fresh final adaptation, health windows, per-factor rewarming,
+checkpoints and exact resume. `VelocityRunner` subclasses the harmonic `Runner`
+through its model hooks (`build_targets`, `initial_position`, `after_state_ready`,
+`fold_report`, `identity_inputs`). Those defaults reproduce the harmonic and flat
+runners bit for bit.
+
+## Model for one factor
+
+The collapsed factor conditional is the harmonic one with a different geometry. With
+Gibbs pseudo-observations $c_i/u_i$, the conditional is
+
+$$
+\frac{c}{u} \sim N\!\left(0,\; v_s R(z) + \operatorname{diag}\!\left(v_n + 1/u\right)\right),
+\qquad R_{ij} = \exp\!\left(-\tfrac12 \lVert z_i - z_j\rVert^2\right),
+$$
+
+with warped coordinates
+
+$$
+z(s) = 13\, A\, \varphi(s), \qquad \varphi = \text{time-one flow of } \dot x = v(x).
+$$
+
+$A$ is lower triangular with the harmonic runner's bounded coordinates (tanh,
+widths 1.5, 2.5, 1.5). It carries global scale and anisotropy, so the outer GP range
+is fixed at one. Each component of the velocity is an mgcv thin-plate regression
+spline, `s(x, y, bs = "tp", m = 3)`. Its spectrum is $\lvert\omega\rvert^{-2m}$, which
+matches a Matérn tail with $\nu = m - 1 = 2 > 1$. That condition is what makes the
+velocity prior insensitive to the basis dimension $k$; with $m = 2$ the prior is not.
+
+The thin-plate null space is split by degree:
+
+- **Constant fields are dropped.** They only translate the tissue, which the
+  isotropic paint cannot see.
+- **Linear fields are dropped.** Their flow is a linear map, which $A$ already
+  carries. Keeping both would create a ridge between them.
+- **Quadratic fields (the bending fields) are kept**, with their own proper prior
+  $\beta = 0.1\,u$. This matches fitted bending coefficients (about 0.05–0.13), and it
+  keeps quadratic flows, which blow up in finite time, finite over unit time on the
+  tissue.
+
+Penalized modes are diagonalized by the thin-plate penalty (eigenvalues $p_j$) and
+non-centered:
+
+$$
+\beta_j = \frac{u_j}{\sqrt{\lambda p_j}}, \qquad u \sim N(0, I), \qquad
+\rho = \log\lambda \sim N(\rho_0, \sigma_\rho^2).
+$$
+
+The NUTS position is
+$q = [\log v_s,\ \rho,\ \text{3 affine coordinates},\ u\ (2 \times \text{columns})]$.
+The flow is RK4 (4 steps) on a regular mesh over the cells' bounding box, and cells
+are read off by fixed barycentric weights. The flow of a smooth field is a
+diffeomorphism, and the piecewise-linear mesh map is fold-checked for every saved
+state.
+
+A state whose flow is non-finite, or whose covariance fails Cholesky, has zero
+density. The target returns $-\infty$, NUTS records a divergence, and the count is
+logged as `invalid_states`.
+
+## Smoothing: NUTS plus interweaving
+
+NUTS moves $\rho$ jointly with the non-centered $u$. When the data pin some modes
+sharply, that parameterization can mix slowly in $\rho$. After each NUTS transition the
+runner therefore makes one exact centered Gibbs move. It holds $\beta$ fixed, so the
+warp and likelihood are unchanged, and slice-samples
+
+$$
+p(\rho \mid \beta) \propto N(\rho; \rho_0, \sigma_\rho^2)\,
+\lambda^{r/2} \exp\!\left(-\tfrac{\lambda}{2} \textstyle\sum_j p_j \beta_j^2\right),
+$$
+
+then re-expresses $u_j = \beta_j \sqrt{\lambda p_j}$. Here $r$ is the number of
+penalized coefficients. This is ancillarity–sufficiency interweaving (Yu and Meng,
+2011). A unit test checks that the composition preserves the prior.
+
+**Scale of $\lambda$.** mgcv rescales the thin-plate penalty according to the cell
+design, so a given $\rho_0$ means different velocity amplitudes on different
+tissues. The runner logs the implied prior RMS speed at $\rho_0$ (`velocity_prior`
+event) so the frozen spec can state it. Single-factor LAML fits on about 400 cells
+selected $\log_{10}\lambda$ between 2 and 5, and the fan fits hit the top of the grid.
+The smoke recipes therefore use $\rho_0 = \log 10^{3.5}$ and $\sigma_\rho = 2.5$. On the
+400-cell synthetic root that gives an implied RMS speed of 0.065 per component on a
+0.95-wide tissue. Normalizing the penalty to a fixed generalized variance (Sørbye and
+Rue, 2014) would make $\rho_0$ portable across designs; it is not implemented.
+
+## Likelihood engines
+
+- `dense`: exact $n \times n$ Cholesky. This is the reference.
+- `torus`: Fourier features of the unit squared-exponential kernel on a periodic box.
+  - **Box:** follows the warped tissue (soft-max extent, 10% margin, a pad of 4
+    correlation lengths), so wrap-around images stay at least 4 correlation lengths
+    away.
+  - **Index set:** a fixed elliptical index set, sized at a reference state. $A$
+    enters only the spectral weights.
+  - **Accuracy:** the remaining error is frequency truncation, certified per state
+    by `reach`.
+  - **Factorization:** Woodbury when features < cells, otherwise $n \times n$.
+  - **Dense fallback:** if a reference needs at least as many features as cells,
+    that factor uses the exact dense kernel until its next reference (certificates
+    report `exact_dense`). The index-set size is computed in closed form before
+    anything is allocated.
+
+The index set is part of the target. It is fixed at the initial state and re-taken
+only when a warmup stage rebuilds that factor's kernel (final adaptation or rewarm).
+References are stored in the chain state, so resume rebuilds identical targets.
+Because $A$ keeps moving after a reference is taken, a retained state whose
+certified reach falls below `reach_floor` triggers the ordinary rewarm of that
+factor. The epoch containing the under-resolved state is abandoned. The smoke
+recipe builds at reach 5.0 with a floor of 3.5; the SE spectral mass beyond radius
+$r$ is $e^{-r^2/2}$, about 0.2% at 3.5.
+
+## Running
+
+Build and admit the basis once per prepared root (needs R with mgcv). The basis
+files are pinned in the run identity, so a different basis refuses to resume.
+
+```bash
+python -m bsfm.velocity.prepare_basis --root ROOT --out ROOT_BASIS --k 40 --m 3
+python -m bsfm.velocity.run --root ROOT --out OUT --rule RULE --seed 171 --recipe RECIPE.json
+```
+
+The recipe is the harmonic recipe plus a `velocity` block, with every key required:
+
+```json
+"velocity": {"basis": "ROOT_BASIS", "engine": "dense", "rho_mean": 8.06, "rho_sd": 2.5,
+             "quad_sd": 0.1, "mesh_n": 21, "steps": 4, "interweave": true}
+```
+
+For `"engine": "torus"`, add `"reach"` and `"reach_floor"`. The `method_selection`
+must declare `velocity_warp` (and `torus_features` for the torus engine) in place of
+`harmonic_warp`. Preflight with
+`python -m bsfm.method_status --recipe RECIPE.json --model velocity [--torus]`.
+HPC runs need a frozen spec and explicit authorization, as for every experiment.
+
+## Evidence and its limits
+
+- **Numerical checks:**
+  - The basis reproduces mgcv's PredictMat to about $10^{-12}$.
+  - Flow VJPs and target gradients match finite differences.
+  - Torus values and gradients match dense with the low-rank path active.
+  - The interweaving step preserves the prior.
+  - An interrupted run resumes bit-identically.
+- **Smoke runs** on a 400-cell, four-factor synthetic root generated from harmonic
+  warps (`bsfm.harmonic.prepare`, so this is misspecified for the velocity model):
+  - Dense: provisional warmup through production, with no folds and no production
+    divergences, at about 1 s per transition.
+  - Torus with reach 5.0: 12 retained draws, reach at least 4.3, coverage at least
+    6.3, mean acceptance 0.87, no divergences.
+- **Single-factor research fits (LAML, outside this repository):**
+  - Fan: relative Frobenius covariance error 0.096 (stationary fit 0.594).
+  - Swell/shrink bubbles: located with the correct sign; amplitude about 0.6 of
+    truth, a smoothing bias on a flat likelihood plateau.
+  - Null: no spurious warps at $k = 40$ or $80$.
+- **Not established:**
+  - Recovery of the full factor model under MCMC.
+  - Mixing of $\rho$ and $A$ over long chains.
+  - The calibration of $\rho_0$ on real tissues.
+  - Any advantage over the harmonic runner.
