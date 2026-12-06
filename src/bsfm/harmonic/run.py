@@ -89,9 +89,7 @@ class Runner:
         self.c,_,self.k=init['Lam_seed'].shape
         self.slices=[slice(np.flatnonzero(self.ids==c)[0],np.flatnonzero(self.ids==c)[-1]+1) for c in range(self.c)]
         self.sharing=np.full(self.k,.2);self.ones=np.ones_like(self.Y);self.b=.25*np.var(self.Y,axis=1)
-        self.p=self.make_pde()
-        self.rule_arrays=load_rule(rule)
-        self.targets=[self.make_target() for _ in range(self.k)]
+        self.build_targets(rule,model)
         self.bank=dict(np.load(root/'bank.npz',allow_pickle=False))
         source=Path(__file__).parents[1]
         code={str(f.relative_to(source)):hashlib.sha256(f.read_bytes()).hexdigest()
@@ -115,6 +113,7 @@ class Runner:
             self.prepare_state(resuming=True)
             self.gauge=np.random.default_rng();self.gauge.bit_generator.state=old['gauge_rng']
             np.random.set_state(old['numpy_rng'])
+            self.after_state_ready()
             self.kernels=[]
             for j,kstate in enumerate(old['kernels']):
                 if kstate is None:self.kernels.append(None);continue
@@ -129,15 +128,7 @@ class Runner:
             alpha=np.maximum(eta.std(axis=1),1e-3);zeta=np.full(self.k,.5)
             sigma=sample_sigma2_twostage(self.Y,compute_Yhat(loading,eta,self.slices),self.ones,2.,self.b)
             loading,eta,alpha,px=refresh_alpha_gauge(loading,eta,alpha,self.gauge,self.sharing,'harmonic_start')
-            q=[]
-            for j in range(self.k):
-                ell=float(np.clip(init['field_ls'][j],.04,.5))
-                if model=='flat': x=np.array([np.log(alpha[j]**2*.5),np.log(ell)])
-                else:
-                    aff=np.array([np.log(1/(SCALE*ell)),0,np.log(1/(SCALE*ell))])
-                    aff=np.clip(aff,-.95*WIDTHS,.95*WIDTHS)
-                    x=np.r_[np.log(alpha[j]**2*.5),0.,np.arctanh(aff/WIDTHS),np.zeros(2*self.p.q)]
-                q.append(x)
+            q=[self.initial_position(j,alpha[j],float(np.clip(init['field_ls'][j],.04,.5))) for j in range(self.k)]
             self.state=dict(loading=loading,eta=eta,alpha=alpha,zeta=zeta,sigma2=sigma,
                 phi=np.ones((self.g,self.k)),delta=np.ones(self.k),tau=np.ones(self.k),q=q,
                 logn=np.log(alpha**2*.5),stage='provisional',factor=0,adapt_done=0,
@@ -151,6 +142,7 @@ class Runner:
                 self.emit('imported_initial_state',source=initial_record,
                           tuning_reused=False,truth_access=False)
             self.prepare_state(resuming=False)
+            self.after_state_ready()
             self.emit('initialized',init=('coherent flat state plus optimized harmonic warps' if initial is not None
                       else 'canonical GP-smooth/SVD; identity harmonic coefficients; observed-data range start'),
                       truth_access=False,px=px if initial is None else None)
@@ -159,6 +151,26 @@ class Runner:
         self.start=time.perf_counter()
         if not checkpoint.exists() and self.recipe.get('audit_stages',False):
             self.save_audit('initial')
+
+    # ---- model hooks (defaults reproduce the harmonic/flat construction exactly) ----
+    def build_targets(self,rule,model):
+        self.p=self.make_pde()
+        self.rule_arrays=load_rule(rule)
+        self.targets=[self.make_target() for _ in range(self.k)]
+
+    def initial_position(self,j,alpha,ell):
+        if self.model=='flat': return np.array([np.log(alpha**2*.5),np.log(ell)])
+        aff=np.array([np.log(1/(SCALE*ell)),0,np.log(1/(SCALE*ell))])
+        aff=np.clip(aff,-.95*WIDTHS,.95*WIDTHS)
+        return np.r_[np.log(alpha**2*.5),0.,np.arctanh(aff/WIDTHS),np.zeros(2*self.p.q)]
+
+    def after_state_ready(self):
+        """Called once the chain state exists (fresh or resumed), before any kernel is built."""
+        return None
+
+    def fold_report(self,j,target,q,aux):
+        if aux is not None: return target.pde.geom(aux[0])
+        return dict(flips=0,min_det=1.)
 
     def emit(self,event,**values):
         def default(v):
@@ -291,9 +303,7 @@ class Runner:
         s=self.state;cells=self.bank['cells'];kernels=[];det=[];geometry=[]
         for j,t in enumerate(self.targets):
             z,part,aux=self.saved_geometry(t,s['q'][j],cells);kernels.append(part)
-            if aux is not None:
-                geometry.append(z);det.append(t.pde.geom(aux[0]))
-            else:geometry.append(z);det.append(dict(flips=0,min_det=1.))
+            geometry.append(z);det.append(self.fold_report(j,t,s['q'][j],aux))
         temporary=name.with_suffix('.tmp.npz')
         np.savez_compressed(temporary,**{k:s[k] for k in ('loading','eta','alpha','zeta','sigma2','phi','delta','tau','q','logn')},
             kernels=kernels,warped=geometry,epoch=s['epoch'],sweep=s['sweeps'],
