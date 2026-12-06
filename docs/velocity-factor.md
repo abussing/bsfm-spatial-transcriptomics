@@ -55,7 +55,7 @@ coordinates, for each component and across components) and means the same on eve
 tissue.
 
 Quadratic winds blow up in finite time, so the width is chosen so that prior draws
-are defined warps of tissue scale. With the penalized part at $\rho_0$ (400 prior
+are defined warps of tissue scale. With the penalized part at $\rho = \log 10^{0.17}$ (400 prior
 draws, exact flow, tissue normalized to unit longest side):
 
 | Bending sd | Prior draws that blow up | Largest cell displacement, median / 99% |
@@ -72,7 +72,7 @@ non-centered:
 
 $$
 \beta_j = \frac{u_j}{\sqrt{\lambda p_j}}, \qquad u \sim N(0, I), \qquad
-\rho = \log\lambda \sim N(\rho_0, \sigma_\rho^2).
+\rho = \log\lambda \sim \pi(\rho) \ \text{(see "Prior on } \rho\text{")}.
 $$
 
 The NUTS position is
@@ -149,13 +149,20 @@ runner therefore makes one exact centered Gibbs move. It holds $\beta$ fixed, so
 warp and likelihood are unchanged, and slice-samples
 
 $$
-p(\rho \mid \beta) \propto N(\rho; \rho_0, \sigma_\rho^2)\,
+p(\rho \mid \beta) \propto \pi(\rho)\,
 \lambda^{r/2} \exp\!\left(-\tfrac{\lambda}{2} \textstyle\sum_j p_j \beta_j^2\right),
 $$
 
-then re-expresses $u_j = \beta_j \sqrt{\lambda p_j}$. Here $r$ is the number of
-penalized coefficients. This is ancillarity–sufficiency interweaving (Yu and Meng,
-2011). A unit test checks that the composition preserves the prior.
+then re-expresses $u_j = \beta_j \sqrt{\lambda p_j}$. Here $\pi$ is the target's $\rho$
+prior and $r$ is the number of penalized coefficients. This is ancillarity–sufficiency
+interweaving (Yu and Meng, 2011). A unit test checks that the composition preserves the
+prior, for both priors below.
+
+`bsfm.velocity.smoothing` also provides `RhoFixedView` (the conditional of variance,
+affine and $u$ given $\rho$) and `rho_given_u` (an exact slice update of the non-centered
+conditional). Together they would make $\rho$ a pure Gibbs block. They are tested but not
+wired into the runner: in sandbox comparisons they cut NUTS trajectories 2–4×, but
+$\rho$ mixed worse and results flipped between seeds, so there is no robust gain yet.
 
 **Scale of $\lambda$.** The basis is exported with `scale.penalty = FALSE`, so $S$ is the
 true thin-plate bending energy $J(v_c)$ of each component. mgcv's default instead
@@ -165,14 +172,48 @@ with the true energy it changes by about 1% (tested in `test_velocity_basis.py`)
 $\lambda$ therefore means the same thing on any tissue, given coordinates normalized
 so the tissue's longest side is 1 (as `bsfm.preprocessing` does). The default factor is
 recorded in the basis metadata, so earlier values convert exactly:
-$\lambda_{\text{true}} = \lambda_{\text{default}}/\text{factor}$.
+$\lambda_{\text{true}} = \lambda_{\text{default}}/\text{factor}$. Single-factor LAML fits
+($m = 3$, 1,600 cells, factor 2161.5) selected $\log_{10}\lambda_{\text{default}} = 2, 2.5,
+3$ and $5$ (the last at the grid edge), which is $-1.33$ to $1.67$ in true units.
 
-Single-factor LAML fits ($m = 3$, 1,600 cells, factor 2161.5) selected
-$\log_{10}\lambda_{\text{default}} = 2, 2.5, 3$ and $5$ (the last at the grid edge),
-which is $-1.33$ to $1.67$ in true units. The default prior is centred at their
-midpoint, $\rho_0 = \log 10^{0.17} \approx 0.39$, with $\sigma_\rho = 2.5$ (about
-$\pm 2.2$ decades at two standard deviations). The runner logs the implied prior RMS
-speed at $\rho_0$ (`velocity_prior` event).
+### Prior on $\rho$
+
+The default is the penalized-complexity (PC) prior on the wind scale
+$\sigma = \lambda^{-1/2}$ (Simpson, Rue, Riebler, Martins and Sørbye, 2017), an exponential
+prior $\pi(\sigma) = \theta e^{-\theta\sigma}$. On $\rho$,
+
+$$
+\log \pi(\rho) = \log\tfrac{\theta}{2} - \theta e^{-\rho/2} - \tfrac{\rho}{2}.
+$$
+
+- **Toward rough winds** ($\rho \to -\infty$), it decays double-exponentially.
+- **Toward stiff winds** ($\rho \to +\infty$), it decays only like $e^{-\rho/2}$, so the
+  warp shrinks toward none when the data are silent.
+- **Calibration:** one statement, $P(\rho < \text{floor}) = \text{probability}$. The default
+  is $P(\rho < -3) = 1\%$, giving $\theta = 1.03$ and a prior median of $\rho = 0.79$.
+
+**Why the lower tail matters.** Rough winds are where the sampler struggles. Evidence on
+frozen conditionals from a four-factor synthetic run:
+- At $\rho = -4$ the conditional is not log-concave: the Hessian has a negative
+  curvature direction.
+- With $\rho$ held fixed and NUTS adapted at each value (factor 0), the low end needs
+  twice the trajectories and is the only place with divergences:
+
+| Fixed $\rho$ | Divergences / 150 | Leapfrogs (median) | Step size |
+|---|---|---|---|
+| $-4$ | 3 | 127 (cap) | 0.10 |
+| $-3$ | 2 | 127 (cap) | 0.14 |
+| $-2$ | 0 | 63 | 0.18 |
+| $0$ | 0 | 63 | 0.26 |
+
+- In chains where $\rho$ moves, a step size learned at one $\rho$ is used at another.
+  Divergences then concentrated below $\rho = -2$: 23–46% of draws there, against 0–5%
+  above.
+
+The earlier choice, $\rho \sim N(0.39, 2.5^2)$, put 17% of its mass below $-2$ and 4%
+below $-4$. The PC prior puts 6% below $-2$ (versus 17%) and 0.05% below $-4$ (versus 4%).
+The normal prior remains available for comparison. The runner logs the prior and the
+implied RMS wind speed at its median (`velocity_prior` event).
 
 ## Likelihood engines
 
@@ -230,7 +271,8 @@ python -m bsfm.velocity.run --root ROOT --out OUT --rule RULE --seed 171 --recip
 The recipe is the harmonic recipe plus a `velocity` block, with every key required:
 
 ```json
-"velocity": {"basis": "ROOT_BASIS", "engine": "dense", "rho_mean": 0.39, "rho_sd": 2.5,
+"velocity": {"basis": "ROOT_BASIS", "engine": "dense",
+             "rho_prior": {"type": "pc", "floor": -3, "floor_probability": 0.01},
              "quad_sd": 0.25, "steps": 4, "interweave": true,
              "flow": "grid", "grid_spacing": 0.0167, "grid_margin": 1.5}
 ```
@@ -288,5 +330,5 @@ HPC runs need a frozen spec and explicit authorization, as for every experiment.
 - **Not established:**
   - Recovery of the full factor model under MCMC.
   - Mixing of $\rho$ and $A$ over long chains.
-  - The calibration of $\rho_0$ on real tissues.
+  - The calibration of the $\rho$ prior on real tissues.
   - Any advantage over the harmonic runner.

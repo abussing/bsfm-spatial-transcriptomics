@@ -8,7 +8,9 @@ centered interweaving update of rho (bsfm.velocity.smoothing).
 
 Recipe block (all keys required, so the frozen spec states every modelling choice):
 
-    "velocity": {"basis": DIR, "engine": "dense" | "torus", "rho_mean": float, "rho_sd": float,
+    "velocity": {"basis": DIR, "engine": "dense" | "torus",
+                 "rho_prior": {"type": "pc", "floor": float, "floor_probability": float}
+                              | {"type": "normal", "mean": float, "sd": float},
                  "quad_sd": float, "steps": int, "interweave": bool, "flow": "grid" | "cells" | "mesh",
                  "grid_spacing": float, "grid_margin": float   (flow "grid": fractions of the
                                                                 tissue's longest side),
@@ -41,9 +43,10 @@ from ..harmonic.run import Runner
 from .geometry import ThinPlateBasis, VelocityGeometry, SCALE
 from .target import VelocityFactorTarget, WIDTHS
 from .smoothing import interweave_rho
+from . import rho_prior
 from .prepare_basis import FILES
 
-KEYS = {'basis', 'engine', 'rho_mean', 'rho_sd', 'quad_sd', 'steps', 'interweave', 'flow'}
+KEYS = {'basis', 'engine', 'rho_prior', 'quad_sd', 'steps', 'interweave', 'flow'}
 FLOW_KEYS = {'grid': {'grid_spacing', 'grid_margin'}, 'cells': set(), 'mesh': {'mesh_n'}}
 
 
@@ -61,8 +64,9 @@ def velocity_settings(recipe):
         raise ValueError('velocity engine must be dense or torus')
     if type(v['interweave']) is not bool:
         raise ValueError('velocity interweave must be a JSON boolean')
-    if not (v['rho_sd'] > 0 and v['quad_sd'] > 0 and int(v['steps']) >= 1):
-        raise ValueError('velocity rho_sd, quad_sd must be positive; steps >= 1')
+    rho_prior.from_recipe(v['rho_prior'])                         # validates the block
+    if not (v['quad_sd'] > 0 and int(v['steps']) >= 1):
+        raise ValueError('velocity quad_sd must be positive; steps >= 1')
     if v['flow'] == 'mesh' and not int(v['mesh_n']) >= 3:
         raise ValueError('velocity mesh_n must be >= 3')
     if v['flow'] == 'grid' and not (0 < v['grid_spacing'] <= .25 and v['grid_margin'] > 0):
@@ -96,7 +100,8 @@ class VelocityRunner(Runner):
         flow = dict(mesh=dict(mesh_n=int(v.get('mesh_n', 0))), cells={},
                     grid=dict(grid_spacing=v.get('grid_spacing'), grid_margin=v.get('grid_margin')))[v['flow']]
         self.vgeometry = VelocityGeometry(self.data['slocs'], self.basis, flow=v['flow'], steps=int(v['steps']), **flow)
-        self.targets = [VelocityFactorTarget(self.vgeometry, self.g, self.c, rho_mean=v['rho_mean'], rho_sd=v['rho_sd'],
+        self.rho_prior = rho_prior.from_recipe(v['rho_prior'])
+        self.targets = [VelocityFactorTarget(self.vgeometry, self.g, self.c, rho_prior=self.rho_prior,
                                              engine=v['engine'], quad_sd=v['quad_sd']) for _ in range(self.k)]
 
     def identity_inputs(self):
@@ -106,7 +111,7 @@ class VelocityRunner(Runner):
     def initial_position(self, j, alpha, ell):
         aff = np.array([np.log(1 / (SCALE * ell)), 0, np.log(1 / (SCALE * ell))])
         aff = np.clip(aff, -.95 * WIDTHS, .95 * WIDTHS)
-        return np.r_[np.log(alpha ** 2 * .5), self.velocity['rho_mean'], np.arctanh(aff / WIDTHS),
+        return np.r_[np.log(alpha ** 2 * .5), self.rho_prior.median, np.arctanh(aff / WIDTHS),
                      np.zeros(2 * self.basis.q)]
 
     def after_state_ready(self):
@@ -174,18 +179,18 @@ class VelocityRunner(Runner):
 
     # ---- diagnostics -------------------------------------------------------------------
     def prior_summary(self):
-        """Implied prior scale of the velocity field at rho_mean, in tissue units per unit time.
+        """Implied prior scale of the velocity field at the rho prior's median, in tissue units per unit time.
 
         lambda multiplies the true thin-plate bending energy (scale.penalty = FALSE), so the
-        implied scale depends only on rho_mean and the tissue extent; this records it.
+        implied scale depends only on rho and the tissue extent; this records it.
         """
         v = self.velocity; b = self.basis
         B = np.asarray(b(self.data['slocs']))
-        lam = np.exp(v['rho_mean'])
+        lam = np.exp(self.rho_prior.median)
         pen = np.mean(np.sum(B[:, :b.n_penalized] ** 2 / (lam * b.penalty), axis=1))
         quad = np.mean(np.sum(B[:, b.n_penalized:] ** 2, axis=1)) * v['quad_sd'] ** 2
         extent = float(np.max(np.ptp(self.data['slocs'], axis=0)))
-        return dict(rho_mean=v['rho_mean'], rho_sd=v['rho_sd'], tissue_extent=extent,
+        return dict(rho_prior=self.rho_prior.describe(), tissue_extent=extent,
                     penalized_rms_speed_per_component=float(np.sqrt(pen)),
                     quadratic_rms_speed_per_component=float(np.sqrt(quad)),
                     coefficients_per_component=b.q, penalized=b.n_penalized, quadratic=b.n_quadratic)

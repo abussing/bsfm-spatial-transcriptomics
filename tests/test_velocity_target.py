@@ -46,7 +46,7 @@ def test_loading_prior_terms_match_harmonic_target():
     qh = np.zeros(5 + 2); qh[0] = q[0]
     v, g, gn = t.prior(q, t.nugget); vh, gh, gnh = h.prior(qh, t.nugget)
     # harmonic extra terms vanish at rho = 0, beta = 0, affine v = 0; ours are removed explicitly
-    warp_terms = -.5 * q[5:] @ q[5:] - .5 * ((q[1] - t.rho_mean) / t.rho_sd) ** 2
+    warp_terms = -.5 * q[5:] @ q[5:] + t.rho_prior.logpdf(q[1])
     aff = np.sum(2 * (np.log(2) - abs(q[2:5]) - np.log1p(np.exp(-2 * abs(q[2:5])))))
     np.testing.assert_allclose(v - warp_terms - aff, vh, atol=1e-10)
     np.testing.assert_allclose(g[0], gh[0], atol=1e-12); np.testing.assert_allclose(gn, gnh, atol=1e-12)

@@ -5,11 +5,11 @@ as bsfm.harmonic.target.FactorTarget; only the geometry and its prior differ.
 
 NUTS position q = [log spatial variance s, rho = log lambda, 3 bounded affine coordinates,
                    u (2*q non-centered velocity coefficients)].
-Velocity coefficients (per component):  penalized modes  beta_j = u_j / sqrt(lambda * p_j),
-quadratic (m = 3 null-space) fields  beta = quad_sd * u  (default 0.1: matched to fitted bending
-coefficients, about 0.05-0.13 on RMS-normalized columns, and small enough that quadratic flows,
-which blow up in finite time, stay finite over unit time on the tissue).  Prior: u ~ N(0, I) (non-centered,
-so lambda enters only through this map), rho ~ N(rho_mean, rho_sd^2), affine as in harmonic.
+Velocity coefficients (per component):  penalized modes  beta_j = u_j / sqrt(lambda * p_j), with p_j
+the true thin-plate bending energy of mode j; bending (quadratic, m = 3 null-space) fields, in the
+isotropic coordinates (x^2, sqrt2 xy, y^2),  beta = quad_sd * u  (see QUAD_SD).  Prior: u ~ N(0, I)
+(non-centered, so lambda enters only through this map); rho has the prior `rho_prior` (default:
+the PC prior on the wind scale, bsfm.velocity.rho_prior); affine as in harmonic.
 Kernel: unit-range squared exponential on z = SCALE * A * phi(s); engine 'dense' is exact.
 """
 import time
@@ -20,6 +20,7 @@ from scipy.spatial.distance import cdist
 from ..sampler.contracts import MU_LOG_ALPHA, VAR_LOG_ALPHA
 from .geometry import SCALE
 from . import torus as _torus
+from .rho_prior import default_rho_prior
 import jax
 import jax.numpy as jnp
 
@@ -34,20 +35,19 @@ WIDTHS = np.array([1.5, 2.5, 1.5])
 QUAD_SD = 0.25
 
 
-# Default centre of the rho = log(lambda) prior, in true thin-plate bending-energy units
-# (scale.penalty = FALSE, coordinates normalized so the tissue's longest side is 1). Single-factor
-# LAML fits (m = 3, 1,600 cells) selected log10(lambda) = 2, 2.5, 3 and 5 (grid edge) on mgcv's
-# default-scaled penalty; that design's recorded factor 2161.5 converts them to -1.33 ... 1.67.
-# The centre is their midpoint, 10^0.17; rho_sd = 2.5 (natural log) spans about +-2.2 decades.
+# Centre of the earlier normal rho prior (kept for NormalRhoPrior comparisons), in true thin-plate
+# bending-energy units (scale.penalty = FALSE, tissue's longest side = 1). Single-factor LAML fits
+# (m = 3, 1,600 cells) selected log10(lambda) = 2, 2.5, 3 and 5 (grid edge) on mgcv's default-scaled
+# penalty; that design's recorded factor 2161.5 converts them to -1.33 ... 1.67; centre 10^0.17.
 RHO_MEAN = 0.17 * np.log(10.)
 
 
 class VelocityFactorTarget:
-    def __init__(self, geometry, genes, types, rho_mean=RHO_MEAN, rho_sd=2.5, engine='dense', quad_sd=QUAD_SD):
+    def __init__(self, geometry, genes, types, rho_prior=None, engine='dense', quad_sd=QUAD_SD):
         self.g = geometry
         self.q_coef = geometry.q
         self.loading_dimension = genes * types
-        self.rho_mean, self.rho_sd = float(rho_mean), float(rho_sd)
+        self.rho_prior = default_rho_prior() if rho_prior is None else rho_prior
         if engine not in ('dense', 'torus'):
             raise ValueError(f'Unknown likelihood engine {engine!r}')
         self.engine = engine
@@ -175,9 +175,9 @@ class VelocityFactorTarget:
         g[0] = .5 * zeta * ga + gb
         gn = .5 * (1 - zeta) * ga - gb
         rho, u = q[1], q[5:]
-        value += -.5 * u @ u - .5 * ((rho - self.rho_mean) / self.rho_sd) ** 2
+        value += -.5 * u @ u + self.rho_prior.logpdf(rho)
         g[5:] = -u
-        g[1] = -(rho - self.rho_mean) / self.rho_sd ** 2
+        g[1] = self.rho_prior.grad(rho)
         v = q[2:5]
         value += np.sum(2 * (np.log(2) - abs(v) - np.log1p(np.exp(-2 * abs(v)))))
         g[2:5] = -2 * np.tanh(v)

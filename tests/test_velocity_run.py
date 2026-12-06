@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bsfm.velocity.run import VelocityRunner, velocity_settings
-from bsfm.velocity.target import RHO_MEAN, QUAD_SD
+from bsfm.velocity.target import QUAD_SD
 
 ROOT = Path(__file__).resolve().parents[1]
 RULE = ROOT / 'docs/holdouts/s10-grid-20261103/L14_ell14.json'
@@ -16,7 +16,7 @@ STATE = ['loading', 'eta', 'alpha', 'zeta', 'sigma2', 'phi', 'delta', 'tau', 'q'
 
 
 def block(basis, engine='dense', flow='grid'):
-    v = dict(basis=str(basis), engine=engine, rho_mean=float(RHO_MEAN), rho_sd=2.5, quad_sd=QUAD_SD,
+    v = dict(basis=str(basis), engine=engine, rho_prior=dict(type='pc', floor=-3., floor_probability=.01), quad_sd=QUAD_SD,
              steps=4, interweave=True, flow=flow)
     v.update(dict(grid=dict(grid_spacing=1 / 30, grid_margin=1.5), mesh=dict(mesh_n=11), cells={})[flow])
     if engine == 'torus':
@@ -60,7 +60,7 @@ def test_recipe_block_must_state_every_choice(tmp_path):
     for flow in ('grid', 'cells', 'mesh'):
         assert velocity_settings(dict(velocity=block(tmp_path, flow=flow)))['flow'] == flow
     grid = block(tmp_path)
-    for bad in ({k: x for k, x in v.items() if k != 'rho_sd'}, dict(v, extra=1), dict(v, engine='lattice'),
+    for bad in ({k: x for k, x in v.items() if k != 'rho_prior'}, dict(v, rho_prior=dict(type='pc', floor=-3.)), dict(v, rho_mean=.39), dict(v, extra=1), dict(v, engine='lattice'),
                 dict(v, interweave=1), dict(v, engine='torus'), dict(block(tmp_path, 'torus'), torus_margin=.9),
                 dict(v, flow='triangles'), dict(grid, mesh_n=21), {k: x for k, x in grid.items() if k != 'grid_margin'},
                 dict(grid, grid_spacing=0.), dict(block(tmp_path, flow='cells'), grid_spacing=.01),
