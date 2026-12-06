@@ -87,6 +87,46 @@ def woodbury_loglik(Phi, logvs, logvn, u, obs):
     return -.5 * (quad + logdet)
 
 
+@jax.custom_vjp
+def woodbury_loglik_fast(Phi, logvs, logvn, u, obs):
+    """woodbury_loglik with a hand-derived reverse pass (same value; ~2 nR^2 instead of ~4.5).
+
+    With D = vn + 1/u, M = I/vs + Phi^T D^-1 Phi, s = M^-1 Phi^T D^-1 y (y = obs):
+      d/dPhi      = D^-1 [ (y - Phi s) s^T - Phi M^-1 ]
+      d/dlog vs   = (s^T s + tr M^-1) / (2 vs) - R/2
+      d/dlog vn   = vn sum_i [ ((y_i - (Phi s)_i)^2 + phi_i^T M^-1 phi_i) / (2 D_i^2) - 1 / (2 D_i) ]
+    u and obs are data of the factor conditional (not differentiated: zero cotangents).
+    The only O(n R^2) work is Phi M^-1 (the TQFF hand-gradient structure)."""
+    return woodbury_loglik(Phi, logvs, logvn, u, obs)
+
+
+def _woodbury_fwd(Phi, logvs, logvn, u, obs):
+    D = jnp.exp(logvn) + 1. / u; Di = 1. / D; vs = jnp.exp(logvs); R = Phi.shape[1]
+    DPhi = Di[:, None] * Phi
+    M = jnp.eye(R) / vs + Phi.T @ DPhi
+    L = jnp.linalg.cholesky(M)
+    b = Phi.T @ (Di * obs)
+    s = jax.scipy.linalg.cho_solve((L, True), b)
+    quad = obs @ (Di * obs) - b @ s
+    logdet = jnp.sum(jnp.log(D)) + 2 * jnp.sum(jnp.log(jnp.diag(L))) + R * logvs
+    return -.5 * (quad + logdet), (Phi, D, L, s, vs, jnp.exp(logvn), obs, u)
+
+
+def _woodbury_bwd(res, g):
+    Phi, D, L, s, vs, vn, obs, u = res; R = Phi.shape[1]
+    Minv = jax.scipy.linalg.cho_solve((L, True), jnp.eye(R))
+    PhiMinv = Phi @ Minv                                          # the one O(n R^2) product
+    resid = obs - Phi @ s
+    gPhi = (resid[:, None] * s[None, :] - PhiMinv) / D[:, None]
+    row = jnp.sum(PhiMinv * Phi, axis=1)
+    glogvs = (s @ s + jnp.trace(Minv)) / (2 * vs) - R / 2
+    glogvn = vn * jnp.sum((resid ** 2 + row) / (2 * D ** 2) - 1 / (2 * D))
+    return g * gPhi, g * glogvs, g * glogvn, jnp.zeros_like(u), jnp.zeros_like(obs)
+
+
+woodbury_loglik_fast.defvjp(_woodbury_fwd, _woodbury_bwd)
+
+
 def observation_loglik(Phi, logvs, logvn, u, obs):
     """Same density as woodbury_loglik, via the n x n covariance (cheaper when R > n)."""
     V = jnp.exp(logvs) * Phi @ Phi.T + jnp.diag(jnp.exp(logvn) + 1. / u)
@@ -99,7 +139,7 @@ def feature_loglik(Phi, logvs, logvn, u, obs):
     """Exact log density for the feature covariance, choosing the cheaper factorization.
     The choice depends only on array shapes, so it is fixed at trace time."""
     if Phi.shape[1] < Phi.shape[0]:
-        return woodbury_loglik(Phi, logvs, logvn, u, obs)
+        return woodbury_loglik_fast(Phi, logvs, logvn, u, obs)
     return observation_loglik(Phi, logvs, logvn, u, obs)
 
 

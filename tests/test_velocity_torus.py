@@ -1,6 +1,7 @@
 """Torus Fourier-feature engine vs the exact dense engine (bsfm.velocity.torus / target)."""
 from pathlib import Path
 import numpy as np
+import jax
 import jax.numpy as jnp
 from bsfm.velocity.geometry import ThinPlateBasis, VelocityGeometry, SCALE
 from bsfm.velocity.target import VelocityFactorTarget
@@ -88,3 +89,21 @@ if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
             fn(); print('PASS', name)
+
+
+def test_hand_derived_woodbury_gradient_matches_autodiff():
+    rng = np.random.default_rng(9)
+    n, R = 80, 31
+    Phi = jnp.asarray(rng.normal(size=(n, R)) / 4); u = jnp.asarray(rng.uniform(.5, 2, n)); obs = jnp.asarray(rng.normal(size=n))
+    args = (Phi, jnp.asarray(.3), jnp.asarray(-1.2), u, obs)
+    assert abs(float(torus.woodbury_loglik_fast(*args)) - float(torus.woodbury_loglik(*args))) < 1e-12
+    ref = jax.grad(torus.woodbury_loglik, argnums=(0, 1, 2))(*args)
+    new = jax.grad(torus.woodbury_loglik_fast, argnums=(0, 1, 2))(*args)
+    for a, b in zip(ref, new):
+        np.testing.assert_allclose(np.asarray(b), np.asarray(a), rtol=1e-9, atol=1e-11)
+    # composed with an upstream map, as in the target (features of coordinates)
+    W = jnp.asarray(rng.normal(size=(2, R)))
+    f_ref = lambda z: torus.woodbury_loglik(jnp.cos(z @ W), .3, -1.2, u, obs)
+    f_new = lambda z: torus.woodbury_loglik_fast(jnp.cos(z @ W), .3, -1.2, u, obs)
+    z = jnp.asarray(rng.normal(size=(n, 2)))
+    np.testing.assert_allclose(np.asarray(jax.grad(f_new)(z)), np.asarray(jax.grad(f_ref)(z)), rtol=1e-9, atol=1e-11)
