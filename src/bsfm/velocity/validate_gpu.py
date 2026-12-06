@@ -131,14 +131,49 @@ def accuracy(root, basis, rule, recipe_path, out):
     return rows
 
 
+def cost(root, rule, recipe_path, out, count):
+    """Initial-state cost probe. Production costs must also come from smoke events."""
+    recipe = json.loads(Path(recipe_path).read_text())
+    recipe['velocity']['features'] = int(count)
+    recipe['audit_stages'] = False
+    out=Path(out); out.mkdir(parents=True,exist_ok=True)
+    r=VelocityFeatureRunner(Path(root),out/'run',Path(rule),171,recipe)
+    r.state['stage']='validation_cost'
+    # Initial-state, unadapted transitions are labelled: they cannot establish
+    # the cost or efficiency of an adapted production transition.
+    for j in range(r.k):
+        r.context(j); r.ensure_kernel(j,0)
+    r.context(0)
+    q=r.state['q'][0].copy(); t=r.targets[0]
+    begin=time.perf_counter(); t.value_gradient(q); cold=time.perf_counter()-begin
+    times=[]
+    for _ in range(3):
+        begin=time.perf_counter(); t.value_gradient(q); times.append(time.perf_counter()-begin)
+    begin=time.perf_counter(); r.sweep(); first=time.perf_counter()-begin
+    begin=time.perf_counter(); r.sweep(); warm=time.perf_counter()-begin
+    r.log.close()
+    events=[json.loads(s) for s in (out/'run/events.jsonl').read_text().splitlines()]
+    result=dict(features_requested=count,features_actual=2*len(t.idx)+1,cells=r.n,factors=r.k,
+                phase='initial state, unadapted kernel; cost only, not production efficiency',
+                first_gradient_seconds=cold,gradient_seconds=times,
+                first_sweep_seconds=first,second_sweep_seconds=warm,
+                transitions=[x for x in events if x['event']=='transition'],
+                joint_eta_solves=[x for x in events if x['event']=='joint_eta_solve'],
+                device_memory_stats=r.device.memory_stats())
+    write(out/'cost.json',result)
+    return result
+
+
 def main():
     a=argparse.ArgumentParser(description=__doc__)
-    a.add_argument('stage',choices=('parity','accuracy'))
+    a.add_argument('stage',choices=('parity','accuracy','cost'))
     a.add_argument('--out',required=True,type=Path)
     for name in ('root','basis','rule','recipe'): a.add_argument('--'+name,type=Path)
+    a.add_argument('--features',type=int,default=1200)
     args=a.parse_args()
     if args.stage=='parity': result=parity(args.out)
-    else: result=accuracy(args.root,args.basis,args.rule,args.recipe,args.out)
+    elif args.stage=='accuracy': result=accuracy(args.root,args.basis,args.rule,args.recipe,args.out)
+    else: result=cost(args.root,args.rule,args.recipe,args.out,args.features)
     print(json.dumps(result,default=lambda x:x.tolist() if isinstance(x,np.ndarray) else x.item()),flush=True)
 
 
