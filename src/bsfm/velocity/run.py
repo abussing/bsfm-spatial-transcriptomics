@@ -121,7 +121,7 @@ class VelocityRunner(Runner):
         return np.r_[np.log(alpha ** 2 * .5), self.rho_prior.median, np.arctanh(aff / WIDTHS),
                      np.zeros(2 * self.basis.q)]
 
-    def after_state_ready(self):
+    def prepare_state(self, resuming):
         s = self.state
         if 'velocity_reference' not in s:
             s['velocity_reference'] = [np.asarray(q, float).copy() for q in s['q']]

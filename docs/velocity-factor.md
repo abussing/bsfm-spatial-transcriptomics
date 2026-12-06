@@ -7,7 +7,7 @@ type-specific loadings, gene noise, sharing .2, MGP, exact PX, sufficient
 statistics, the stepped-out nugget slice, PyMC NUTS with a full metric, provisional
 adaptation, settling, fresh final adaptation, health windows, per-factor rewarming,
 checkpoints and exact resume. `VelocityRunner` subclasses the harmonic `Runner`
-through its model hooks (`build_targets`, `initial_position`, `after_state_ready`,
+through its model hooks (`build_targets`, `initial_position`, `prepare_state`,
 `fold_report`, `identity_inputs`). Those defaults reproduce the harmonic and flat
 runners bit for bit.
 

@@ -114,7 +114,6 @@ class Runner:
             self.prepare_state(resuming=True)
             self.gauge=np.random.default_rng();self.gauge.bit_generator.state=old['gauge_rng']
             np.random.set_state(old['numpy_rng'])
-            self.after_state_ready()
             self.kernels=[]
             for j,kstate in enumerate(old['kernels']):
                 if kstate is None:self.kernels.append(None);continue
@@ -143,7 +142,6 @@ class Runner:
                 self.emit('imported_initial_state',source=initial_record,
                           tuning_reused=False,truth_access=False)
             self.prepare_state(resuming=False)
-            self.after_state_ready()
             self.emit('initialized',init=('coherent flat state plus optimized harmonic warps' if initial is not None
                       else 'canonical GP-smooth/SVD; identity harmonic coefficients; observed-data range start'),
                       truth_access=False,px=px if initial is None else None)
@@ -168,10 +166,6 @@ class Runner:
     def identity_inputs(self):
         """Extra input files (name -> sha256) that pin the scientific target; checked on resume."""
         return {}
-
-    def after_state_ready(self):
-        """Called once the chain state exists (fresh or resumed), before any kernel is built."""
-        return None
 
     def fold_report(self,j,target,q,aux):
         if aux is not None: return target.pde.geom(aux[0])
