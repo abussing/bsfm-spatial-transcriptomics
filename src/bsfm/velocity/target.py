@@ -197,6 +197,8 @@ class VelocityFactorTarget:
             prior, gp, gn = self.prior(q, n)
             if not gradient:
                 ll = float(self._torus_value(jnp.asarray(q), n, jnp.asarray(self.u), jnp.asarray(obs)))
+                if not np.isfinite(ll + prior):
+                    return self._reject(q, gradient, started)
                 self.seconds += time.perf_counter() - started
                 return ll + prior
             ll, (gq, gnl) = self._torus_vg(jnp.asarray(q), jnp.asarray(n), jnp.asarray(self.u), jnp.asarray(obs))

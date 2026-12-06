@@ -148,3 +148,22 @@ def test_rk_error_estimate_tracks_the_true_step_error():
     d = g.geom(beta)
     truth = np.max(np.linalg.norm(g.flow(beta, s[g.check], 4) - g.flow(beta, s[g.check], 64), axis=1))
     assert truth > 0 and .5 < d['rk_error'] / truth < 2
+
+
+def test_undefined_states_are_rejected_by_both_engines_with_and_without_gradient():
+    basis, s = load()
+    g = VelocityGeometry(s, basis, flow='grid', grid_spacing=1 / 30, grid_margin=.25)
+    n = len(s); rng = np.random.default_rng(0)
+    for engine in ('dense', 'torus'):
+        t = VelocityFactorTarget(g, genes=10, types=2, quad_sd=1., engine=engine)
+        t.set_context(np.ones(n), rng.normal(size=n), 0., np.log(.1))
+        q = np.r_[-.4, RHO_MEAN, np.arctanh(np.array([np.log(.6), 0., np.log(.6)]) / np.array([1.5, 2.5, 1.5])),
+                  np.zeros(t.dimension - 5)]
+        if engine == 'torus':
+            t.use_radius(6)                                         # a small active index set
+            assert t.torus_active
+        assert np.isfinite(t.value_gradient(q, gradient=False))
+        q[5 + basis.n_penalized:5 + basis.q] = 4.                    # leaves the grid
+        assert t.value_gradient(q, gradient=False) == -np.inf
+        v, grad = t.value_gradient(q)
+        assert v == -np.inf and np.all(grad == 0)
