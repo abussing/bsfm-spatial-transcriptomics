@@ -65,6 +65,20 @@ class MethodStatusTests(unittest.TestCase):
         self.assertNotIn('harmonic_warp', receipt['components'])
         self.assertIn('variance_nugget_split', receipt['components'])
 
+    def test_velocity_model_declares_its_own_warp(self):
+        receipt = validate_harmonic_recipe(declared(model='velocity'), 'velocity')
+        self.assertIn('velocity_warp', receipt['components'])
+        self.assertNotIn('harmonic_warp', receipt['components'])
+        with self.assertRaisesRegex(ValueError, 'velocity_warp'):
+            validate_harmonic_recipe(declared(model='harmonic'), 'velocity')
+
+    def test_torus_engine_requires_separate_declaration(self):
+        with self.assertRaisesRegex(ValueError, 'torus_features'):
+            validate_harmonic_recipe(declared(model='velocity'), 'velocity', extra=('torus_features',))
+        receipt = validate_harmonic_recipe(declared(model='velocity', extra=('torus_features',)), 'velocity',
+                                           extra=('torus_features',))
+        self.assertIn('torus_features', receipt['components'])
+
     def test_experimental_cannot_be_labeled_established(self):
         recipe = declared()
         recipe['method_selection']['intent'] = 'established'

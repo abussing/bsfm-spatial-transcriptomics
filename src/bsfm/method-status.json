@@ -62,6 +62,18 @@
       "scope": "Hold supplied spline smoothing precisions fixed, removing them from NUTS; diagnostic model restriction.",
       "correctness": "harmonic.fixed_smoothing and its reduced-coordinate tests on the integration branch.",
       "benefit": "Diagnostic intervention only; not a default fitted model."
+    },
+    "velocity_warp": {
+      "status": "experimental",
+      "scope": "Velocity-field (flow) warp: mgcv thin-plate m=3 velocity basis with constant/linear fields dropped and quadratic bending fields kept (own prior), RK4 flow of a mesh, bounded outer affine A carrying global scale/anisotropy, non-centered coefficients with sampled log smoothing and a centered interweaving step; a model change from the harmonic and historical GP/SPDE warps.",
+      "correctness": "tests/test_velocity_geometry.py, tests/test_velocity_target.py, tests/test_velocity_smoothing.py; docs/velocity-factor.md.",
+      "benefit": "Single-factor LAML research fits only (synthetic fan and swell/shrink scenarios); does not establish full factor-model recovery or sampler performance."
+    },
+    "torus_features": {
+      "status": "experimental",
+      "scope": "Torus Fourier-feature likelihood for the velocity warp: periodic box that follows the warped tissue with a 4 correlation-length pad, fixed elliptical index set, affine A in the spectral weights, Woodbury with the heteroscedastic diagonal; per-state coverage/reach certificates.",
+      "correctness": "tests/test_velocity_torus.py (Woodbury identity, torus vs dense values/gradients, dilation after fixing the index set).",
+      "benefit": "Numerical approximation only; agreement with the dense engine does not validate the statistical recipe."
     }
   }
 }

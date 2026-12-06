@@ -17,7 +17,7 @@ def registry():
 
 def harmonic_components(model, recipe, *, alternative=False, extra=()):
     """Derive choices from executed implementation/flags, not claimed status."""
-    if model not in ('flat', 'harmonic'):
+    if model not in ('flat', 'harmonic', 'velocity'):
         raise ValueError('Unknown spatial model: ' + str(model))
     if type(recipe.get('orbit_updates', False)) is not bool:
         raise ValueError('orbit_updates must be a JSON boolean')
@@ -26,6 +26,8 @@ def harmonic_components(model, recipe, *, alternative=False, extra=()):
                 'nugget_anchored_prior' if alternative else 'physical_loading_prior']
     if model == 'harmonic':
         selected.append('harmonic_warp')
+    if model == 'velocity':
+        selected.append('velocity_warp')
     if recipe.get('orbit_updates', False):
         selected.append('loading_paint_orbits')
     return sorted(set(selected).union(extra))
@@ -76,10 +78,11 @@ def validate_harmonic_recipe(recipe, model, *, alternative=False, extra=(), impl
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--recipe', help='Preflight a resolved external harmonic recipe JSON')
-    parser.add_argument('--model', choices=['flat', 'harmonic'], default='harmonic')
+    parser.add_argument('--model', choices=['flat', 'harmonic', 'velocity'], default='harmonic')
     parser.add_argument('--arm', choices=['O', 'A'], default='O')
     parser.add_argument('--feature-backend', action='store_true')
     parser.add_argument('--fixed-smoothing', action='store_true')
+    parser.add_argument('--torus', action='store_true', help='velocity model with the torus feature engine')
     args = parser.parse_args()
     if not args.recipe:
         print(json.dumps(registry()[0], indent=2))
@@ -89,6 +92,7 @@ def main():
     extra = []
     if args.feature_backend: extra.append('feature_device_backend')
     if args.fixed_smoothing: extra.append('fixed_smoothing_diagnostic')
+    if args.torus: extra.append('torus_features')
     print(json.dumps(validate_harmonic_recipe(recipe, args.model, alternative=args.arm == 'A', extra=extra), indent=2))
 
 
