@@ -35,7 +35,7 @@ def test_noncentered_coefficient_map():
     lam = np.exp(q[1]); b = t.g.basis
     u = q[5:].reshape(2, t.q_coef)
     np.testing.assert_allclose(beta.reshape(2, -1)[:, :b.n_penalized], u[:, :b.n_penalized] / np.sqrt(lam * b.penalty))
-    np.testing.assert_allclose(beta.reshape(2, -1)[:, b.n_penalized:], QUAD_SD * u[:, b.n_penalized:])
+    np.testing.assert_allclose(beta.reshape(2, -1)[:, b.n_penalized:], t.quad_sd * u[:, b.n_penalized:])
 
 
 def test_loading_prior_terms_match_harmonic_target():
@@ -72,6 +72,13 @@ def test_gradient_matches_finite_differences():
     n0 = t.nugget
     fdn = (t.value_gradient(q, nugget=n0 + 1e-5, gradient=False) - t.value_gradient(q, nugget=n0 - 1e-5, gradient=False)) / 2e-5
     np.testing.assert_allclose(t.last_nugget_gradient, fdn, rtol=2e-5, atol=2e-6)
+
+
+def test_explosive_flow_is_rejected_not_raised():
+    t, q = make()
+    nq = t.g.basis.n_quadratic; q[5:] = 0; q[5 + t.q_coef - nq:5 + t.q_coef] = 400.   # huge quadratic x-velocity: blow-up
+    v = t.value_gradient(q)
+    assert v[0] == -np.inf and np.all(v[1] == 0) and t.invalid == 1
 
 
 if __name__ == '__main__':

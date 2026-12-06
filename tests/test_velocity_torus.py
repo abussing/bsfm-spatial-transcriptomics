@@ -1,0 +1,63 @@
+"""Torus Fourier-feature engine vs the exact dense engine (bsfm.velocity.torus / target)."""
+from pathlib import Path
+import numpy as np
+import jax.numpy as jnp
+from bsfm.velocity.geometry import ThinPlateBasis, VelocityGeometry, SCALE
+from bsfm.velocity.target import VelocityFactorTarget
+from bsfm.velocity import torus
+
+FIX = Path(__file__).parent / 'fixtures' / 'velocity_basis'
+
+
+def pair(seed=0, ncell=150, scale=.6):
+    basis = ThinPlateBasis(FIX / 'k16_m3')
+    s = np.loadtxt(FIX / 'cells.csv', delimiter=',', skiprows=1)
+    rng = np.random.default_rng(seed); s = s[rng.choice(len(s), ncell, replace=False)]
+    g = VelocityGeometry(s, basis)
+    dense = VelocityFactorTarget(g, genes=10, types=2, engine='dense')
+    tor = VelocityFactorTarget(g, genes=10, types=2, engine='torus')
+    u = rng.uniform(.5, 3., ncell); ct = rng.normal(0, 1, ncell) * u
+    for t in (dense, tor): t.set_context(u, ct, penalty=4.2, nugget=-1.3)
+    q = np.r_[-.4, np.log(100.), np.arctanh(np.array([np.log(scale), .1, np.log(scale)]) / np.array([1.5, 2.5, 1.5])),
+              rng.normal(0, .5, dense.dimension - 5)]
+    tor.prepare_torus(q)
+    return dense, tor, q
+
+
+def test_woodbury_equals_dense_on_same_features():
+    rng = np.random.default_rng(1); n, R = 60, 25
+    Phi = rng.normal(size=(n, R)) / 5; u = rng.uniform(.5, 2, n); obs = rng.normal(size=n)
+    from scipy.stats import multivariate_normal
+    C = np.exp(.3) * Phi @ Phi.T + np.diag(np.exp(-1.) + 1 / u)
+    ref = multivariate_normal(np.zeros(n), C).logpdf(obs) + .5 * n * np.log(2 * np.pi)
+    np.testing.assert_allclose(float(torus.woodbury_loglik(jnp.asarray(Phi), .3, -1., jnp.asarray(u), jnp.asarray(obs))), ref, atol=1e-9)
+
+
+def test_torus_matches_dense_value_and_gradient():
+    dense, tor, q = pair()
+    vd, gd = dense.value_gradient(q); vt, gt = tor.value_gradient(q)
+    assert abs(vt - vd) < 2e-3
+    np.testing.assert_allclose(gt, gd, atol=5e-3 * (1 + np.abs(gd).max()), rtol=0)
+    np.testing.assert_allclose(tor.last_nugget_gradient, dense.last_nugget_gradient, atol=2e-3)
+    cert = tor.torus_certificates(q)
+    assert cert['coverage'] >= torus.PAD and cert['reach'] >= 4.0
+
+
+def test_box_follows_dilation_without_ghosts():
+    # Grow the global scale after fixing the index set: coverage must stay >= PAD (box follows),
+    # accuracy degrades only through reach (frequency truncation), never through wrap-around.
+    dense, tor, q = pair(scale=.45)
+    for factor in (1.0, 1.25, 1.5):
+        qq = q.copy(); A = np.array([np.log(.45 * factor), .1, np.log(.45 * factor)])
+        qq[2:5] = np.arctanh(A / np.array([1.5, 2.5, 1.5]))
+        cert = tor.torus_certificates(qq)
+        assert cert['coverage'] >= torus.PAD
+        diff = abs(tor.value_gradient(qq, gradient=False) - dense.value_gradient(qq, gradient=False))
+        if cert['reach'] >= 4.0:
+            assert diff < 5e-3, (factor, cert, diff)
+
+
+if __name__ == '__main__':
+    for name, fn in list(globals().items()):
+        if name.startswith('test_'):
+            fn(); print('PASS', name)

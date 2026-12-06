@@ -1,0 +1,77 @@
+"""Torus Fourier features for the velocity-warp factor likelihood (experimental engine).
+
+The paint is approximated by a stationary unit-range squared-exponential GP on a periodic box
+(a torus) that is larger than the warped tissue. On a torus the kernel is an exact Fourier series
+over the lattice of frequencies that fit the box; we keep a FIXED elliptical index set, so the
+number of features never changes. Two properties keep the approximation clean while the warp moves:
+
+  * the box follows the tissue: its periods are recomputed at every evaluation from a smooth
+    soft-max extent of the pre-affine coordinates plus a pad of PAD correlation lengths;
+  * the affine map A (global scale/anisotropy = effective range) enters only the spectral
+    weights analytically: features cos(nu.w), sin(nu.w) depend on w, weights on |A^{-T} nu|.
+
+So wrap-around images stay >= PAD correlation lengths away (error ~ exp(-PAD^2/2)), and the only
+remaining error is frequency truncation, reported per state by `certificates` (reach).
+The likelihood uses the Woodbury identity with the heteroscedastic diagonal N + 1/u.
+"""
+import numpy as np
+import jax
+import jax.numpy as jnp
+from .geometry import SCALE
+
+jax.config.update('jax_enable_x64', True)
+MARGIN, PAD, REACH, TAU = .10, 4., 4.5, .5
+
+
+def soft_extent(w, tau=TAU):
+    return tau * jax.scipy.special.logsumexp(w / tau, axis=0) + tau * jax.scipy.special.logsumexp(-w / tau, axis=0)
+
+
+def periods(wz, Ai):
+    return soft_extent(wz) * (1 + MARGIN) + PAD * jnp.sqrt(jnp.sum(Ai ** 2))
+
+
+def index_set(wz0, A0, reach=REACH):
+    """Fixed half-plane elliptical lattice index set, isotropic, sized at a reference state."""
+    A0 = np.asarray(A0); P = np.asarray(periods(jnp.asarray(wz0), jnp.linalg.inv(jnp.asarray(A0))))
+    smax = np.linalg.svd(A0, compute_uv=False)[0]
+    n = int(np.ceil(reach * P.max() * smax / (2 * np.pi)))
+    I, J = np.meshgrid(np.arange(0, n + 1), np.arange(-n, n + 1), indexing='ij'); I, J = I.ravel(), J.ravel()
+    keep = ((I > 0) | ((I == 0) & (J > 0))) & ((I / n) ** 2 + (J / n) ** 2 <= 1)
+    return np.c_[I[keep], J[keep]].astype(float)
+
+
+def features(wz, A, idx):
+    """Torus features Phi (n x R) for pre-affine warped coordinates wz (z = wz A^T)."""
+    Ai = jnp.linalg.inv(A); P = periods(wz, Ai)
+    nu = 2 * jnp.pi * idx / P; om = nu @ Ai
+    area = jnp.abs(jnp.linalg.det(A)) * P[0] * P[1]
+    wt = 2 * jnp.pi * jnp.exp(-.5 * jnp.sum(om ** 2, 1)) / area
+    ang = wz @ nu.T
+    return jnp.c_[jnp.full((wz.shape[0], 1), jnp.sqrt(2 * jnp.pi / area)), jnp.cos(ang) * jnp.sqrt(2 * wt), jnp.sin(ang) * jnp.sqrt(2 * wt)]
+
+
+def woodbury_loglik(Phi, logvs, logvn, u, obs):
+    """log N(obs; 0, vs Phi Phi^T + diag(vn + 1/u)) up to the constant -n/2 log 2pi."""
+    D = jnp.exp(logvn) + 1. / u; Di = 1. / D; vs = jnp.exp(logvs); R = Phi.shape[1]
+    M = jnp.eye(R) / vs + Phi.T @ (Di[:, None] * Phi)
+    L = jnp.linalg.cholesky(M)
+    c = jax.scipy.linalg.solve_triangular(L, Phi.T @ (Di * obs), lower=True)
+    quad = obs @ (Di * obs) - c @ c
+    logdet = jnp.sum(jnp.log(D)) + 2 * jnp.sum(jnp.log(jnp.diag(L))) + R * logvs
+    return -.5 * (quad + logdet)
+
+
+def certificates(z, wz, A, idx):
+    """coverage: min distance between any cell pair and a wrap-around image (corr. lengths);
+    reach: smallest frequency magnitude on the index-set boundary (corr. lengths^-1)."""
+    A = np.asarray(A); Ai = np.linalg.inv(A); P = np.asarray(periods(jnp.asarray(wz), jnp.asarray(Ai)))
+    cover = np.inf
+    for m in [(1, 0), (0, 1), (1, 1), (1, -1)]:
+        Lm = A @ (P * np.array(m)); d = z[:, None, :] - z[None, :, :] + Lm
+        cover = min(cover, float(np.sqrt((d ** 2).sum(-1)).min()))
+    n = idx[:, 0].max()
+    edge = idx[((idx[:, 0] + 1) / n) ** 2 + (idx[:, 1] / n) ** 2 > 1]
+    edge = np.r_[edge, idx[(idx[:, 0] / n) ** 2 + ((np.abs(idx[:, 1]) + 1) / n) ** 2 > 1]]
+    reach = float(np.sqrt((((2 * np.pi * edge / P) @ Ai) ** 2).sum(1)).min())
+    return dict(coverage=cover, reach=reach, features=2 * len(idx) + 1)

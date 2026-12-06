@@ -6,7 +6,9 @@ as bsfm.harmonic.target.FactorTarget; only the geometry and its prior differ.
 NUTS position q = [log spatial variance s, rho = log lambda, 3 bounded affine coordinates,
                    u (2*q non-centered velocity coefficients)].
 Velocity coefficients (per component):  penalized modes  beta_j = u_j / sqrt(lambda * p_j),
-quadratic (m = 3 null-space) fields  beta = QUAD_SD * u.  Prior: u ~ N(0, I) (non-centered,
+quadratic (m = 3 null-space) fields  beta = quad_sd * u  (default 0.1: matched to fitted bending
+coefficients, about 0.05-0.13 on RMS-normalized columns, and small enough that quadratic flows,
+which blow up in finite time, stay finite over unit time on the tissue).  Prior: u ~ N(0, I) (non-centered,
 so lambda enters only through this map), rho ~ N(rho_mean, rho_sd^2), affine as in harmonic.
 Kernel: unit-range squared exponential on z = SCALE * A * phi(s); engine 'dense' is exact.
 """
@@ -17,24 +19,30 @@ from scipy.special import expit
 from scipy.spatial.distance import cdist
 from ..sampler.contracts import MU_LOG_ALPHA, VAR_LOG_ALPHA
 from .geometry import SCALE
+from . import torus as _torus
+import jax
+import jax.numpy as jnp
 
 WIDTHS = np.array([1.5, 2.5, 1.5])
-QUAD_SD = 1.0
+QUAD_SD = 0.1
 
 
 class VelocityFactorTarget:
-    def __init__(self, geometry, genes, types, rho_mean=np.log(100.), rho_sd=2.5, engine='dense'):
+    def __init__(self, geometry, genes, types, rho_mean=np.log(100.), rho_sd=2.5, engine='dense', quad_sd=QUAD_SD):
         self.g = geometry
         self.q_coef = geometry.q
         self.loading_dimension = genes * types
         self.rho_mean, self.rho_sd = float(rho_mean), float(rho_sd)
+        if engine not in ('dense', 'torus'):
+            raise ValueError(f'Unknown likelihood engine {engine!r}')
         self.engine = engine
-        if engine != 'dense':
-            raise NotImplementedError('Only the exact dense engine is implemented in this module')
+        self.idx = None
         b = geometry.basis
         self.p = np.r_[b.penalty, np.ones(b.n_quadratic)]           # per-mode penalty (quadratic: unused)
         self.pen_mask = np.r_[np.ones(b.n_penalized, bool), np.zeros(b.n_quadratic, bool)]
         self.dimension = 2 + 3 + 2 * self.q_coef
+        self.quad_sd = float(quad_sd)
+        self.invalid = 0                                              # states rejected as non-finite flows
         self.nugget = np.log(.5)
         self.u = self.ct = self.penalty = None
         self.geometry_key = None
@@ -47,7 +55,7 @@ class VelocityFactorTarget:
         """beta (2*q) and d beta / d u (diagonal) and d beta / d rho from the NUTS position."""
         rho, u = q[1], np.asarray(q[5:]).reshape(2, self.q_coef)
         lam = np.exp(rho)
-        scale = np.where(self.pen_mask, 1. / np.sqrt(lam * self.p), QUAD_SD)
+        scale = np.where(self.pen_mask, 1. / np.sqrt(lam * self.p), self.quad_sd)
         beta = u * scale[None]
         dbeta_drho = np.where(self.pen_mask[None], -.5 * beta, 0.)
         return beta.ravel(), np.tile(scale, 2), dbeta_drho.ravel()
@@ -56,6 +64,38 @@ class VelocityFactorTarget:
     def affine(q):
         a, c, d = WIDTHS * np.tanh(q[2:5])
         return np.array([[np.exp(a), 0.], [c, np.exp(d)]])
+
+    # ---- torus engine -----------------------------------------------------------------
+    def prepare_torus(self, q_reference, reach=_torus.REACH):
+        """Fix the torus index set at a reference state (e.g. the initial / LAML state)."""
+        beta, _, _ = self.coefficients(q_reference)
+        wz0 = SCALE * self.g.cells(beta)
+        self.idx = _torus.index_set(wz0, self.affine(q_reference), reach)
+        idx = jnp.asarray(self.idx); P, nodes, flow = self.g._P, self.g._nodes, self.g._flow
+        mask = jnp.asarray(self.pen_mask); pvec = jnp.asarray(self.p); qc = self.q_coef
+        widths = jnp.asarray(WIDTHS); quad_sd = self.quad_sd
+
+        def warped(q):
+            lam = jnp.exp(q[1])
+            scale = jnp.where(mask, 1. / jnp.sqrt(lam * pvec), quad_sd)
+            beta = (q[5:].reshape(2, qc) * scale[None]).ravel()
+            a, c, d = widths * jnp.tanh(q[2:5])
+            A = jnp.array([[jnp.exp(a), 0.], [c, jnp.exp(d)]])
+            return SCALE * (P @ flow(beta, nodes)), A
+
+        def loglik(q, n, u, obs):
+            wz, A = warped(q)
+            return _torus.woodbury_loglik(_torus.features(wz, A, idx), q[0], n, u, obs)
+
+        self._torus_warped = jax.jit(warped)
+        self._torus_vg = jax.jit(jax.value_and_grad(loglik, argnums=(0, 1)))
+        self._torus_value = jax.jit(loglik)
+        self.geometry_key = None
+
+    def torus_certificates(self, q):
+        wz, A = self._torus_warped(jnp.asarray(q, float))
+        wz, A = np.asarray(wz), np.asarray(A)
+        return _torus.certificates(wz @ A.T, wz, A, self.idx)
 
     # ---- Gibbs context (identical contract to the harmonic target) -------------------
     def set_context(self, u, ct, penalty, nugget):
@@ -71,9 +111,14 @@ class VelocityFactorTarget:
         A = self.affine(q)
         w = self.g.cells(beta)
         z = SCALE * w @ A.T
-        R = np.exp(-.5 * cdist(z, z, 'sqeuclidean'))
+        if self.engine == 'torus':
+            phi = np.asarray(_torus.features(jnp.asarray(SCALE * w), jnp.asarray(A), jnp.asarray(self.idx)))
+            R = phi @ phi.T
+        else:
+            phi = None
+            R = np.exp(-.5 * cdist(z, z, 'sqeuclidean'))
         self.geometry_key = key.copy()
-        self.cache = (z, None, R, (beta, w, A))
+        self.cache = (z, phi, R, (beta, w, A))
         return self.cache
 
     # ---- prior --------------------------------------------------------------------------
@@ -105,10 +150,31 @@ class VelocityFactorTarget:
         self.calls += 1
         q = np.asarray(q, float)
         n = self.nugget if nugget is None else float(nugget)
+        if self.engine == 'torus':
+            if self.idx is None:
+                raise RuntimeError('prepare_torus(q_reference) must be called before using the torus engine')
+            obs = self.ct / self.u
+            prior, gp, gn = self.prior(q, n)
+            if not gradient:
+                ll = float(self._torus_value(jnp.asarray(q), n, jnp.asarray(self.u), jnp.asarray(obs)))
+                self.seconds += time.perf_counter() - started
+                return ll + prior
+            ll, (gq, gnl) = self._torus_vg(jnp.asarray(q), jnp.asarray(n), jnp.asarray(self.u), jnp.asarray(obs))
+            value = float(ll) + prior; gp = gp + np.asarray(gq); gn = gn + float(gnl)
+            if not np.isfinite(value) or not np.isfinite(gp).all():
+                return self._reject(q, gradient, started)
+            self.last_nugget_gradient = float(gn)
+            self.seconds += time.perf_counter() - started
+            return value, gp
         z, _, R, (beta, w, A) = self.geometry(q)
         vs, vn = np.exp(q[0]), np.exp(n)
         V = vs * R + np.diag(vn + 1 / self.u)
-        cf = cho_factor(V, lower=True, check_finite=False)
+        try:
+            if not np.isfinite(z).all():
+                raise np.linalg.LinAlgError('non-finite flow')
+            cf = cho_factor(V, lower=True, check_finite=False)
+        except np.linalg.LinAlgError:
+            return self._reject(q, gradient, started)
         observation = self.ct / self.u
         b = cho_solve(cf, observation, check_finite=False)
         ll = -.5 * observation @ b - np.log(np.diag(cf[0])).sum()
@@ -132,10 +198,19 @@ class VelocityFactorTarget:
         gp[5:] += gbeta * dbu
         gp[1] += gbeta @ dbr
         if not np.isfinite(value) or not np.isfinite(gp).all():
-            raise FloatingPointError('Nonfinite velocity conditional; no silent fallback')
+            return self._reject(q, gradient, started)
         self.last_nugget_gradient = float(gn)
         self.seconds += time.perf_counter() - started
         return value, gp
+
+    def _reject(self, q, gradient, started):
+        """A state whose flow is non-finite (e.g. a quadratic field driven past its blow-up time)
+        or whose covariance is numerically singular has zero density: -inf is returned so NUTS
+        records a divergence and rejects it. Counted in self.invalid for the runner to log."""
+        self.invalid += 1
+        self.last_nugget_gradient = 0.
+        self.seconds += time.perf_counter() - started
+        return -np.inf if not gradient else (-np.inf, np.zeros(len(q)))
 
     def covariance(self, q, n, *, normalized=False):
         R = self.geometry(q)[2]
