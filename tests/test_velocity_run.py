@@ -155,3 +155,24 @@ def test_torus_index_set_is_sized_in_warmup_then_frozen(prepared, tmp_path):
     for x, t in zip(before, runner.targets):
         assert (x is None and t.idx is None) or np.array_equal(x, t.idx)
     runner.log.close()
+
+
+def test_diagnostics_measure_geometry_without_touching_the_run(prepared, tmp_path):
+    import hashlib
+    from bsfm.velocity.diagnose import diagnose
+    root, basis = prepared
+    r = recipe(basis, draws=8)
+    run(root, tmp_path / 'd', r, 50)
+    digest = lambda: {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (tmp_path / 'd').iterdir() if p.is_file()}
+    before = digest()
+    report = diagnose(root, tmp_path / 'd', RULE, 171, r)
+    assert digest() == before                                         # read-only
+    assert len(report['widths']) == 4
+    for w in report['widths']:
+        assert np.isfinite(w['width_ratio_identity']) and w['width_ratio_identity'] >= 1
+        assert abs(sum(w['widest_direction'].values()) - 1) < 2e-3         # shares are rounded to 3 decimals
+        if 'width_ratio_learned_metric' in w:
+            assert w['width_ratio_learned_metric'] >= 1 and w['implied_leapfrogs'] > 0
+    ess = report['covariance_ess']
+    assert ess['draws'] >= 4 and len(ess['factors']) == 4 and all(f['min_ess'] > 0 for f in ess['factors'])
+    assert set(report['production']) == {0, 1, 2, 3}
