@@ -158,6 +158,21 @@ HPC runs need a frozen spec and explicit authorization, as for every experiment.
   - Swell/shrink bubbles: located with the correct sign; amplitude about 0.6 of
     truth, a smoothing bias on a flat likelihood plateau.
   - Null: no spurious warps at $k = 40$ or $80$.
+- **Single-factor NUTS on the research fan data** (1,600 cells, one realization,
+  pseudo-observations fixed, research inputs outside this repository): repo target,
+  PyMC NUTS (depth cap 6), nugget slice and interweaving, started from the affine-only
+  fit (RFrob 0.432). The torus engine fell back to dense, because the fan needs more
+  features than cells.
+  - Recovery: after 150 warmup and 60 retained draws, the posterior-mean covariance
+    has RFrob 0.089, against 0.096 at the LAML optimum.
+  - Per-draw spread: RFrob median 0.12, almost entirely from the spatial variance
+    $v_s$ (correlation 0.93), which one realization pins only loosely.
+  - Smoothing: $\log_{10}\lambda$ 5–95% range 3.7–5.7, matching LAML's flat plateau.
+  - Sampler health: no production divergences and no invalid states.
+  - Cost: every transition hit the depth cap with acceptance 0.98, about 28 s per
+    transition on the dense kernel. Efficiency, not correctness, is the open
+    problem at this size.
+  - Limits: this is one chain, so it says nothing about between-chain mixing.
 - **Not established:**
   - Recovery of the full factor model under MCMC.
   - Mixing of $\rho$ and $A$ over long chains.
