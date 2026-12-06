@@ -64,6 +64,7 @@ class VelocityFactorTarget:
         self.engine = engine
         self.idx = None
         self.torus_active = None                                      # set by prepare_torus
+        self.reach = _torus.REACH
         b = geometry.basis
         self.p = np.r_[b.penalty, np.ones(b.n_quadratic)]           # per-mode penalty (quadratic: unused)
         self.pen_mask = np.r_[np.ones(b.n_penalized, bool), np.zeros(b.n_quadratic, bool)]
@@ -93,32 +94,43 @@ class VelocityFactorTarget:
         return np.array([[np.exp(a), 0.], [c, np.exp(d)]])
 
     # ---- torus engine -----------------------------------------------------------------
-    def extent_scale(self, q):
-        """Box size in correlation lengths at state q (what the index-set radius must cover)."""
+    def torus_shape(self, q):
+        """Ellipse shape of the frequencies state q needs (bsfm.velocity.torus.shape); None if undefined."""
         beta, _, _ = self.coefficients(q)
         wz, A = SCALE * self.g.cells(beta), self.affine(q)
         if not (np.isfinite(wz).all() and np.isfinite(A).all()):
-            return float('inf')
-        return _torus.extent_scale(wz, A)
+            return None
+        return _torus.shape(wz, A)
 
     def prepare_torus(self, q_reference, reach=_torus.REACH):
         """Index set sized for `reach` at one reference state (initial state, tests)."""
-        scale = self.extent_scale(q_reference)
-        self.use_radius(int(np.ceil(reach * scale / (2 * np.pi))) if np.isfinite(scale) else None)
+        self.reach = float(reach)
+        self.use_shape(self.torus_shape(q_reference), reach)
+
+    def use_shape(self, Sigma, reach=None):
+        """Fix the index set to the ellipse with shape Sigma (None: undefined -> dense kernel)."""
+        reach = self.reach if reach is None else float(reach)
+        self.reach = reach
+        if Sigma is None or _torus.shape_feature_bound(Sigma, reach) >= len(self.g.s):
+            return self.use_index(None)
+        return self.use_index(_torus.index_from_shape(Sigma, reach))
 
     def use_radius(self, radius):
-        """Fix the torus index set to the half disc of the given lattice radius.
-
-        If that needs at least as many features as there are cells, the low-rank form has no
-        advantage over the exact n x n kernel, so this factor uses the dense engine
-        (`self.torus_active` is False). The size is known before anything is allocated."""
-        self.geometry_key = None
-        self.radius = radius
+        """Fix the index set to the half disc of the given lattice radius (tests, comparisons)."""
         if radius is None or _torus.feature_count(radius) >= len(self.g.s):
+            return self.use_index(None)
+        return self.use_index(_torus.index_from_radius(int(radius)))
+
+    def use_index(self, idx):
+        """Fix the torus index set. None means the low-rank form has no advantage (at least as many
+        features as cells, or an undefined state): this factor then uses the exact dense kernel
+        (`self.torus_active` is False). Sizes are bounded before anything is allocated."""
+        self.geometry_key = None
+        if idx is None or 2 * len(idx) + 1 >= len(self.g.s):
             self.torus_active = False; self.idx = None
             return
         self.torus_active = True
-        self.idx = _torus.index_from_radius(int(radius))
+        self.idx = np.asarray(idx, float)
         idx = jnp.asarray(self.idx); positions = self.g.positions
         mask = jnp.asarray(self.pen_mask); pvec = jnp.asarray(self.p); qc = self.q_coef
         widths = jnp.asarray(WIDTHS); quad_sd = self.quad_sd

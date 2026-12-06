@@ -22,15 +22,16 @@ every cell follows it (smooth, fold-free, fast); "cells" follows the exact wind 
 "mesh" interpolates a node flow with triangles.
 
 Torus engine: a fixed feature set is accurate only up to a bounded extent of the warped tissue
-in correlation lengths (features grow like (reach * extent / 2 pi)^2). Like the NUTS metric, the
-index set is therefore a warmup decision: during provisional warmup the set is sized at the
-initial state, the extent each factor explores is recorded, and when provisional warmup ends
-each factor's radius is set to cover the largest extent seen in the second half of its warmup,
-times torus_margin, at the requested reach. It is then frozen for the rest of the run (settling,
-final adaptation, production, rewarms) and stored in the chain state, so resume rebuilds the same
-target. If production later exceeds that extent, accuracy degrades smoothly (the kernel becomes
-a band-limited SE, still a valid smooth density); the per-state reach certificate logged with
-every saved state reports it. Nothing in the chain reacts to it.
+in correlation lengths. Each state needs the integer frequencies inside an ellipse whose shape
+follows the box and the affine A (bsfm.velocity.torus.shape). Like the NUTS metric, the index set
+is therefore a warmup decision: during provisional warmup the set is sized at the initial state,
+each factor's ellipse is recorded after every transition, and when provisional warmup ends the
+index set becomes the covering ellipse of the second half of its warmup, times torus_margin.
+It is then frozen for the rest of the run (settling, final adaptation, production, rewarms) and
+stored in the chain state, so resume rebuilds the same target. If production later needs
+frequencies outside it, accuracy degrades smoothly (the kernel becomes a band-limited SE, still
+a valid smooth density); the per-state reach certificate logged with every saved state reports
+it. Nothing in the chain reacts to it.
 """
 import argparse
 import hashlib
@@ -43,6 +44,7 @@ from ..harmonic.run import Runner
 from .geometry import ThinPlateBasis, VelocityGeometry, SCALE
 from .target import VelocityFactorTarget, WIDTHS
 from .smoothing import interweave_rho
+from . import torus as _torus
 from . import rho_prior
 from .prepare_basis import FILES
 
@@ -119,36 +121,43 @@ class VelocityRunner(Runner):
         if 'velocity_reference' not in s:
             s['velocity_reference'] = [np.asarray(q, float).copy() for q in s['q']]
             s['velocity_invalid'] = [0] * self.k
-            s['torus_extent'] = [[] for _ in range(self.k)]
-            s['torus_radius'] = None
+            s['torus_shapes'] = [[] for _ in range(self.k)]
+            s['torus_shape'] = None
             self.emit('velocity_prior', **self.prior_summary())
         if self.velocity['engine'] == 'torus':
             for j, t in enumerate(self.targets):
-                if s['torus_radius'] is None:
+                if s['torus_shape'] is None:
                     t.prepare_torus(s['velocity_reference'][j], reach=self.velocity['reach'])
                 else:
-                    t.use_radius(s['torus_radius'][j])
+                    t.use_shape(s['torus_shape'][j], self.velocity['reach'])
 
     def warm_step(self):
         s = self.state; stage, j = s['stage'], s['factor']
         super().warm_step()
         if self.velocity['engine'] != 'torus' or stage != 'provisional':
             return
-        s['torus_extent'][j].append(self.targets[j].extent_scale(s['q'][j]))
+        s['torus_shapes'][j].append(self.targets[j].torus_shape(s['q'][j]))
         if s['stage'] != 'provisional':
             self.size_torus()
 
     def size_torus(self):
-        """End of provisional warmup: fix every factor's index set for the rest of the run."""
-        s = self.state; v = self.velocity; s['torus_radius'] = []
+        """End of provisional warmup: fix every factor's index set for the rest of the run.
+
+        Each state needs the frequencies inside an ellipse with shape Sigma_t (torus.shape). The index
+        set is the covering ellipse of the second half of the factor's provisional warmup, times
+        torus_margin (torus.covering_shape), so it contains every one of those ellipses."""
+        s = self.state; v = self.velocity; s['torus_shape'] = []
         for j, t in enumerate(self.targets):
-            seen = np.asarray(s['torus_extent'][j], float); late = seen[len(seen) // 2:]
-            extent = float(np.max(late)) * v['torus_margin'] if np.isfinite(late).all() else float('inf')
-            radius = int(np.ceil(v['reach'] * extent / (2 * np.pi))) if np.isfinite(extent) else None
-            t.use_radius(radius); s['torus_radius'].append(radius)
-            self.emit('torus_sized', factor=j, radius=radius, frequencies=0 if t.idx is None else int(len(t.idx)),
-                      exact_dense=not t.torus_active, covered_extent=extent,
-                      warmup_extent=dict(first=float(seen[0]), late_min=float(np.min(late)), late_max=float(np.max(late))))
+            seen = s['torus_shapes'][j]; late = seen[len(seen) // 2:]
+            if not late or any(x is None for x in late):
+                Sigma = None
+            else:
+                Sigma = _torus.covering_shape(late, v['torus_margin'])
+            t.use_shape(Sigma, v['reach']); s['torus_shape'].append(None if Sigma is None else np.asarray(Sigma).tolist())
+            axes = None if Sigma is None else np.sqrt(np.linalg.eigvalsh(Sigma)) * v['reach'] / (2 * np.pi)
+            self.emit('torus_sized', factor=j, frequencies=0 if t.idx is None else int(len(t.idx)),
+                      features=0 if t.idx is None else 2 * int(len(t.idx)) + 1, exact_dense=not t.torus_active,
+                      ellipse_semi_axes=None if axes is None else axes.tolist(), warmup_states=len(late))
 
     def fold_report(self, j, target, q, aux):
         beta = aux[0]

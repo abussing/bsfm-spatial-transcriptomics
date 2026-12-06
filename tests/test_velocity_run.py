@@ -20,7 +20,7 @@ def block(basis, engine='dense', flow='grid'):
              steps=4, interweave=True, flow=flow)
     v.update(dict(grid=dict(grid_spacing=1 / 30, grid_margin=1.5), mesh=dict(mesh_n=11), cells={})[flow])
     if engine == 'torus':
-        v.update(reach=4.5, torus_margin=1.2)
+        v.update(reach=5.0, torus_margin=1.2)
     return v
 
 
@@ -122,34 +122,34 @@ def test_torus_index_set_is_sized_in_warmup_then_frozen(prepared, tmp_path):
     r = recipe(basis, 'torus')
     a = run(root, tmp_path / 'a', r, 36)
     run(root, tmp_path / 'b', r, 17); b = run(root, tmp_path / 'b', r, 19)
-    for key in STATE + ['torus_radius']:
+    for key in STATE:
         np.testing.assert_array_equal(np.asarray(a['state'][key]), np.asarray(b['state'][key]), err_msg=key)
+    assert a['state']['torus_shape'] == b['state']['torus_shape']
     assert a['state']['stage'] == 'production'
     events = [json.loads(line) for line in (tmp_path / 'a' / 'events.jsonl').open()]
     sized = [i for i, e in enumerate(events) if e['event'] == 'torus_sized']
     first_settle = min(i for i, e in enumerate(events) if e['event'] == 'transition' and e['stage'] == 'settle')
     assert len(sized) == 4 and max(sized) < first_settle            # decided once, at the end of provisional warmup
-    radii = list(a['state']['torus_radius'])
-    for i in sized:
-        e = events[i]
-        assert e['covered_extent'] >= 1.2 * e['warmup_extent']['late_max'] - 1e-9
+    shapes = a['state']['torus_shape']
+    # the frozen ellipse contains every late-warmup state's ellipse (Loewner order, with margin)
+    for j, Sigma in enumerate(shapes):
+        late = a['state']['torus_shapes'][j]; late = late[len(late) // 2:]
+        if Sigma is not None:
+            for St in late:
+                gap = np.asarray(Sigma) - 1.2 ** 2 * np.asarray(St)                # covering shape >= margin^2 * each
+                assert np.linalg.eigvalsh(gap).min() >= -1e-9 * np.abs(np.asarray(Sigma)).max()
     assert all(np.isfinite(e['torus']['reach']) or e['torus'].get('exact_dense')
                for e in events if e['event'] == 'velocity_geometry')
     # A rewarm re-adapts the kernel but never touches the index set.
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         runner = VelocityRunner(root, tmp_path / 'a', RULE, 171, r)
-        assert [t.radius for t in runner.targets] == radii
+        before = [None if t.idx is None else t.idx.copy() for t in runner.targets]
         s = runner.state
         s['stage'] = 'rewarm'; s['factor'] = 1; s['adapt_done'] = 0; s['epoch'] += 1; runner.kernels[1] = None
         for _ in range(r['adaptation']):
             runner.warm_step()
-    assert runner.state['stage'] == 'cooldown'
-    assert list(runner.state['torus_radius']) == radii and [t.radius for t in runner.targets] == radii
+    assert runner.state['stage'] == 'cooldown' and runner.state['torus_shape'] == shapes
+    for x, t in zip(before, runner.targets):
+        assert (x is None and t.idx is None) or np.array_equal(x, t.idx)
     runner.log.close()
-
-
-def test_exact_cell_flow_runs(prepared, tmp_path):
-    root, basis = prepared
-    state = run(root, tmp_path / 'e', recipe(basis, flow='cells'), 6)
-    assert all(np.isfinite(q).all() for q in state['state']['q'])

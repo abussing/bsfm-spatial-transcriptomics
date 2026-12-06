@@ -107,3 +107,42 @@ def test_hand_derived_woodbury_gradient_matches_autodiff():
     f_new = lambda z: torus.woodbury_loglik_fast(jnp.cos(z @ W), .3, -1.2, u, obs)
     z = jnp.asarray(rng.normal(size=(n, 2)))
     np.testing.assert_allclose(np.asarray(jax.grad(f_new)(z)), np.asarray(jax.grad(f_ref)(z)), rtol=1e-9, atol=1e-11)
+
+
+def test_ellipse_index_set_is_exactly_the_needed_frequencies():
+    rng = np.random.default_rng(12)
+    wz = jnp.asarray(rng.uniform(-6, 6, (300, 2)) * np.array([1.6, .7]))       # elongated tissue
+    A = np.array([[1.2, 0.], [.3, .55]])                                        # anisotropic affine
+    Sigma = torus.shape(wz, A); idx = torus.index_from_shape(Sigma)
+    Ai = np.linalg.inv(A); P = np.asarray(torus.periods(wz, jnp.asarray(Ai)))
+    mag = lambda k: np.sqrt((((2 * np.pi * k / P) @ Ai) ** 2).sum(1))
+    assert np.all(mag(idx) <= torus.REACH + 1e-9)                                # everything inside is needed
+    box = np.array([(a, b) for a in range(0, 40) for b in range(-40, 41) if a > 0 or b > 0], float)
+    needed = box[mag(box) <= torus.REACH]
+    assert len(needed) == len(idx)                                              # and nothing needed is missing
+    assert 2 * len(idx) + 1 <= torus.shape_feature_bound(Sigma)
+    disc = torus.index_from_radius(torus.lattice_radius(wz, A))
+    assert len(idx) < .6 * len(disc)                                            # the disc over-covers
+    cert = torus.certificates(np.asarray(wz) @ A.T, wz, A, idx)
+    assert cert['reach'] >= torus.REACH - 1e-9                                  # set-agnostic certificate
+
+
+def test_covering_shape_contains_every_ellipse():
+    rng = np.random.default_rng(13)
+    shapes = []
+    for _ in range(12):
+        M = rng.normal(size=(2, 2)); shapes.append(M @ M.T + .5 * np.eye(2))
+    C = torus.covering_shape(shapes, 1.)
+    for S in shapes:
+        assert np.linalg.eigvalsh(C - S).min() >= -1e-9
+    assert np.allclose(torus.covering_shape(shapes, 1.3), 1.69 * C)
+
+
+def test_coverage_certificate_matches_brute_force():
+    rng = np.random.default_rng(14)
+    wz = jnp.asarray(rng.uniform(-5, 5, (200, 2))); A = np.array([[.9, 0.], [.2, .8]]); z = np.asarray(wz) @ A.T
+    idx = torus.index_from_radius(5); cert = torus.certificates(z, wz, A, idx)
+    P = np.asarray(torus.periods(wz, jnp.asarray(np.linalg.inv(A))))
+    brute = min(float(np.sqrt(((z[:, None] - z[None] + A @ (P * np.array(m))) ** 2).sum(-1)).min())
+                for m in [(1, 0), (0, 1), (1, 1), (1, -1)])
+    assert abs(cert['coverage'] - brute) < 1e-12

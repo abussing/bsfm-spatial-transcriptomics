@@ -237,42 +237,64 @@ implied RMS wind speed at its median (`velocity_prior` event).
 
 ## Likelihood engines
 
-- `dense`: exact $n \times n$ Cholesky. This is the reference.
+- `dense`: exact $n \times n$ Cholesky, with the inverse from LAPACK `potri`. This is
+  the reference, for small and medium tissues.
 - `torus`: Fourier features of the unit squared-exponential kernel on a periodic box.
   - **Box:** follows the warped tissue (soft-max extent, 10% margin, a pad of 4
     correlation lengths), so wrap-around images stay at least 4 correlation lengths
     away.
-  - **Index set:** a fixed half disc of integer frequencies. $A$ enters only the
-    spectral weights.
-  - **Accuracy:** the remaining error is frequency truncation, certified per state
-    by `reach` (the SE spectral mass beyond radius $r$ is $e^{-r^2/2}$: about
-    $4\times10^{-5}$ at 4.5 and 0.2% at 3.5).
-  - **Factorization:** Woodbury when features < cells, otherwise $n \times n$.
+  - **Frequencies:** integer lattice points $k$, at physical frequency
+    $\omega = (2\pi k/P)\,A^{-1}$. $A$ enters only through the spectral weights.
+  - **Index set: an ellipse.** A state needs exactly the $k$ with $|\omega| \le$
+    `reach`, which is the ellipse $k^\top\Sigma^{-1}k \le (\text{reach}/2\pi)^2$ with
+    $\Sigma^{-1} = \operatorname{diag}(1/P)\,A^{-1}A^{-\top}\operatorname{diag}(1/P)$.
+    (The earlier disc was sized for the worst direction and over-covered.)
+  - **Accuracy:** the remaining error is frequency truncation, certified per state by
+    `reach`, the smallest frequency just outside the index set. The SE spectral mass
+    beyond radius $r$ is $e^{-r^2/2}$: $3.7\times10^{-6}$ at the default 5.0.
+  - **Likelihood:** Woodbury when features < cells, otherwise $n \times n$. The
+    Woodbury gradient is hand-derived, as in the TQFF feature likelihood: the only
+    $O(nR^2)$ work is $\Phi M^{-1}$, and JAX differentiates everything upstream.
   - **Dense fallback:** if the index set would need at least as many features as
     cells, that factor uses the exact dense kernel (certificates report
-    `exact_dense`). The size is computed in closed form before anything is
-    allocated.
+    `exact_dense`). The size is bounded in closed form before anything is allocated.
+  - **Coverage certificate:** nearest wrap-around image by k-d tree, $O(n\log n)$.
+
+Accuracy against features on a near-isotropic 600-cell test state (torus minus dense):
+
+| Index set | Features | Log-likelihood error | Max gradient error |
+|---|---|---|---|
+| Disc, nominal reach 4.5 (earlier default; effective 4.75) | 377 | $5.4\times10^{-4}$ | $3.0\times10^{-2}$ |
+| Ellipse, reach 5.0 (default) | 355 | $2.0\times10^{-4}$ | $1.2\times10^{-2}$ |
+| Ellipse, reach 5.5 | 429 | $6.4\times10^{-6}$ | $4.5\times10^{-4}$ |
+
+On real states, at equal or better accuracy than the earlier disc, the ellipse needs
+1.1–2.2× fewer features: 2.17× for an anisotropic synthetic factor ($A$ singular
+values 1.24 and 0.51), 1.09–1.28× for the near-isotropic fan fits. Cost goes as $R^2$.
+
+Measured cost of the torus gradient at 15,000 cells (this machine, 2 threads): 905 ms
+at 797 features and 3.5 s at 1,961, after the hand gradient (it was 1.1 s and 5.5 s).
+For comparison, the TQFF feature likelihood itself takes 0.6 s at its 784 columns on
+the same machine. Neither is fast on a CPU; GPUs run this $O(nR^2)$ algebra in
+milliseconds.
 
 **Sizing the index set is a warmup decision, like the NUTS metric.** A fixed feature
-set can be accurate only up to a bounded extent of the warped tissue, because the
-count needed grows like
+set can be accurate only up to a bounded extent of the warped tissue, so the set is
+sized once:
 
+1. During provisional warmup the set is sized at the initial state, and each factor's
+   ellipse shape $\Sigma_t$ is recorded after every transition.
+2. When provisional warmup ends, each factor's index set becomes the covering ellipse
+   of the second half of its warmup, times `torus_margin` (`torus_sized` event):
 $$
-R \approx \pi\left(\frac{\text{reach}\cdot P_{\max}\,\sigma_{\max}(A)}{2\pi}\right)^2,
+\Sigma^* = \text{margin}^2\, c\,\bar\Sigma, \qquad
+c = \max_t \lambda_{\max}\!\left(\bar\Sigma^{-1/2}\Sigma_t\bar\Sigma^{-1/2}\right),
 $$
-
-where $P_{\max}\sigma_{\max}(A)$ is the box size in correlation lengths. No fixed
-$R$ can certify accuracy for arbitrary dilation, so the set is sized once:
-
-1. During provisional warmup the set is sized at the initial state, and each
-   factor's extent $P_{\max}\sigma_{\max}(A)$ is recorded after every transition.
-2. When provisional warmup ends, each factor's radius is set to cover the largest
-   extent seen in the second half of its warmup, times `torus_margin`, at the
-   requested `reach` (`torus_sized` event).
+   so $\Sigma^* \succeq \text{margin}^2\,\Sigma_t$ for every recorded state.
 3. It is then frozen for settling, final adaptation, production and any rewarm, and
    stored in the chain state, so resume rebuilds the same target.
 
-If production later goes beyond the covered extent, accuracy degrades smoothly: the
+If production later needs frequencies outside the set, accuracy degrades smoothly: the
 kernel becomes a slightly band-limited SE, which is still a valid smooth density. The
 per-state reach certificate reports this, and nothing in the chain reacts to it. A
 substantial shortfall means the frozen spec's margin was too small for that
@@ -299,7 +321,7 @@ The recipe is the harmonic recipe plus a `velocity` block, with every key requir
 
 For `"flow": "mesh"` replace the grid keys with `"mesh_n"`; `"flow": "cells"` takes no
 extra keys. Keys belonging to another mode are refused.
-For `"engine": "torus"`, add `"reach"` (e.g. 4.5) and `"torus_margin"` (e.g. 1.2). The `method_selection`
+For `"engine": "torus"`, add `"reach"` (default 5.0) and `"torus_margin"` (e.g. 1.2). The `method_selection`
 must declare `velocity_warp` (and `torus_features` for the torus engine) in place of
 `harmonic_warp`. Preflight with
 `python -m bsfm.method_status --recipe RECIPE.json --model velocity [--torus]`.
