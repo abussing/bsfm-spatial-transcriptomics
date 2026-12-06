@@ -63,8 +63,7 @@ class VelocityFactorTarget:
             raise ValueError(f'Unknown likelihood engine {engine!r}')
         self.engine = engine
         self.idx = None
-        self.torus_active = None                                      # set by prepare_torus
-        self.reach = _torus.REACH
+        self.torus_active = None                                      # set by use_features
         b = geometry.basis
         self.p = np.r_[b.penalty, np.ones(b.n_quadratic)]           # per-mode penalty (quadratic: unused)
         self.pen_mask = np.r_[np.ones(b.n_penalized, bool), np.zeros(b.n_quadratic, bool)]
@@ -94,37 +93,17 @@ class VelocityFactorTarget:
         return np.array([[np.exp(a), 0.], [c, np.exp(d)]])
 
     # ---- torus engine -----------------------------------------------------------------
-    def torus_shape(self, q):
-        """Ellipse shape of the frequencies state q needs (bsfm.velocity.torus.shape); None if undefined."""
-        beta, _, _ = self.coefficients(q)
-        wz, A = SCALE * self.g.cells(beta), self.affine(q)
-        if not (np.isfinite(wz).all() and np.isfinite(A).all()):
-            return None
-        return _torus.shape(wz, A)
-
-    def prepare_torus(self, q_reference, reach=_torus.REACH):
-        """Index set sized for `reach` at one reference state (initial state, tests)."""
-        self.reach = float(reach)
-        self.use_shape(self.torus_shape(q_reference), reach)
-
-    def use_shape(self, Sigma, reach=None):
-        """Fix the index set to the ellipse with shape Sigma (None: undefined -> dense kernel)."""
-        reach = self.reach if reach is None else float(reach)
-        self.reach = reach
-        if Sigma is None or _torus.shape_feature_bound(Sigma, reach) >= len(self.g.s):
+    def use_features(self, count):
+        """Fix the torus index set to `count` features from the tissue's shape (torus.index_from_count).
+        If that is at least as many features as cells the low-rank form has no advantage and this
+        factor uses the exact dense kernel instead."""
+        if int(count) >= len(self.g.s):
             return self.use_index(None)
-        return self.use_index(_torus.index_from_shape(Sigma, reach))
-
-    def use_radius(self, radius):
-        """Fix the index set to the half disc of the given lattice radius (tests, comparisons)."""
-        if radius is None or _torus.feature_count(radius) >= len(self.g.s):
-            return self.use_index(None)
-        return self.use_index(_torus.index_from_radius(int(radius)))
+        return self.use_index(_torus.index_from_count(np.ptp(self.g.s, axis=0), count))
 
     def use_index(self, idx):
         """Fix the torus index set. None means the low-rank form has no advantage (at least as many
-        features as cells, or an undefined state): this factor then uses the exact dense kernel
-        (`self.torus_active` is False). Sizes are bounded before anything is allocated."""
+        features as cells): this factor then uses the exact dense kernel (`self.torus_active` is False)."""
         self.geometry_key = None
         if idx is None or 2 * len(idx) + 1 >= len(self.g.s):
             self.torus_active = False; self.idx = None
@@ -154,7 +133,7 @@ class VelocityFactorTarget:
 
     def torus_certificates(self, q):
         if not self.torus_active:
-            return dict(coverage=float('inf'), reach=float('inf'), features=0, exact_dense=True)
+            return dict(coverage=float('inf'), reach=float('inf'), captured_variance=1., features=0, exact_dense=True)
         wz, A = self._torus_warped(jnp.asarray(q, float))
         wz, A = np.asarray(wz), np.asarray(A)
         return _torus.certificates(wz @ A.T, wz, A, self.idx)
@@ -214,7 +193,7 @@ class VelocityFactorTarget:
         n = self.nugget if nugget is None else float(nugget)
         if self.engine == 'torus':
             if self.torus_active is None:
-                raise RuntimeError('prepare_torus(q_reference) must be called before using the torus engine')
+                raise RuntimeError('use_features(count) must be called before using the torus engine')
         if self.engine == 'torus' and self.torus_active:
             obs = self.ct / self.u
             prior, gp, gn = self.prior(q, n)

@@ -160,7 +160,7 @@ def test_undefined_states_are_rejected_by_both_engines_with_and_without_gradient
         q = np.r_[-.4, RHO_MEAN, np.arctanh(np.array([np.log(.6), 0., np.log(.6)]) / np.array([1.5, 2.5, 1.5])),
                   np.zeros(t.dimension - 5)]
         if engine == 'torus':
-            t.use_radius(6)                                         # a small active index set
+            t.use_features(115)                                     # a small active index set
             assert t.torus_active
         assert np.isfinite(t.value_gradient(q, gradient=False))
         q[5 + basis.n_penalized:5 + basis.q] = 4.                    # leaves the grid

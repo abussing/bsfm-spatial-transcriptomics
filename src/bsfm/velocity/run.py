@@ -15,23 +15,18 @@ Recipe block (all keys required, so the frozen spec states every modelling choic
                  "grid_spacing": float, "grid_margin": float   (flow "grid": fractions of the
                                                                 tissue's longest side),
                  "mesh_n": int                                 (flow "mesh"),
-                 "reach": float, "torus_margin": float         (engine "torus")}
+                 "features": int                               (engine "torus")}
 
 Flow modes (bsfm.velocity.geometry): "grid" tabulates the thin-plate wind on a fixed grid and
 every cell follows it (smooth, fold-free, fast); "cells" follows the exact wind per cell;
 "mesh" interpolates a node flow with triangles.
 
-Torus engine: a fixed feature set is accurate only up to a bounded extent of the warped tissue
-in correlation lengths. Each state needs the integer frequencies inside an ellipse whose shape
-follows the box and the affine A (bsfm.velocity.torus.shape). Like the NUTS metric, the index set
-is therefore a warmup decision: during provisional warmup the set is sized at the initial state,
-each factor's ellipse is recorded after every transition, and when provisional warmup ends the
-index set becomes the covering ellipse of the second half of its warmup, times torus_margin.
-It is then frozen for the rest of the run (settling, final adaptation, production, rewarms) and
-stored in the chain state, so resume rebuilds the same target. If production later needs
-frequencies outside it, accuracy degrades smoothly (the kernel becomes a band-limited SE, still
-a valid smooth density); the per-state reach certificate logged with every saved state reports
-it. Nothing in the chain reacts to it.
+Torus engine: the user fixes the number of features once, generously (e.g. 1,200 at 15,000 cells);
+the index set is the lowest frequencies of the box around the unwarped tissue
+(bsfm.velocity.torus.index_from_count) and never changes. Every saved state reports how much of
+the kernel's variance the features capture at that state; if the outer range becomes so fine
+(or the warp spreads the tissue so far) that it drops below torus.CAPTURED_ALERT, the runner
+emits a torus_accuracy_alert event. Nothing in the chain reacts to it.
 """
 import argparse
 import hashlib
@@ -63,7 +58,7 @@ def velocity_settings(recipe):
         raise ValueError('Velocity recipe requires a "velocity" block; see bsfm.velocity.run')
     if v.get('flow') not in FLOW_KEYS:
         raise ValueError('velocity flow must be grid, cells or mesh')
-    need = KEYS | FLOW_KEYS[v['flow']] | ({'reach', 'torus_margin'} if v.get('engine') == 'torus' else set())
+    need = KEYS | FLOW_KEYS[v['flow']] | ({'features'} if v.get('engine') == 'torus' else set())
     if set(v) != need:
         raise ValueError('velocity block keys must be exactly ' + ', '.join(sorted(need))
                          + '; missing=' + str(sorted(need - set(v))) + ' unused=' + str(sorted(set(v) - need)))
@@ -78,8 +73,8 @@ def velocity_settings(recipe):
         raise ValueError('velocity mesh_n must be >= 3')
     if v['flow'] == 'grid' and not (0 < v['grid_spacing'] <= .25 and v['grid_margin'] > 0):
         raise ValueError('velocity grid_spacing must be in (0, 0.25] and grid_margin positive')
-    if v['engine'] == 'torus' and not (v['reach'] > 0 and v['torus_margin'] >= 1):
-        raise ValueError('torus reach must be positive and torus_margin >= 1')
+    if v['engine'] == 'torus' and not (type(v['features']) is int and v['features'] >= 3):
+        raise ValueError('torus features must be an integer >= 3')
     return v
 
 
@@ -123,57 +118,33 @@ class VelocityRunner(Runner):
 
     def prepare_state(self, resuming):
         s = self.state
-        if 'velocity_reference' not in s:
-            s['velocity_reference'] = [np.asarray(q, float).copy() for q in s['q']]
+        if 'velocity_invalid' not in s:
             s['velocity_invalid'] = [0] * self.k
-            s['torus_shapes'] = [[] for _ in range(self.k)]
-            s['torus_shape'] = None
             self.emit('velocity_prior', **self.prior_summary())
             short = {k: int(self.recipe[k]) for k in ('provisional', 'adaptation') if int(self.recipe[k]) < ADAPTATION_MINIMUM}
             if short:
                 self.emit('adaptation_short', transitions=short, minimum=ADAPTATION_MINIMUM,
                           note='full-metric adaptation needs two PyMC windows; expect long NUTS trajectories')
         if self.velocity['engine'] == 'torus':
-            for j, t in enumerate(self.targets):
-                if s['torus_shape'] is None:
-                    t.prepare_torus(s['velocity_reference'][j], reach=self.velocity['reach'])
-                else:
-                    t.use_shape(s['torus_shape'][j], self.velocity['reach'])
-
-    def warm_step(self):
-        s = self.state; stage, j = s['stage'], s['factor']
-        super().warm_step()
-        if self.velocity['engine'] != 'torus' or stage != 'provisional':
-            return
-        s['torus_shapes'][j].append(self.targets[j].torus_shape(s['q'][j]))
-        if s['stage'] != 'provisional':
-            self.size_torus()
-
-    def size_torus(self):
-        """End of provisional warmup: fix every factor's index set for the rest of the run.
-
-        Each state needs the frequencies inside an ellipse with shape Sigma_t (torus.shape). The index
-        set is the covering ellipse of the second half of the factor's provisional warmup, times
-        torus_margin (torus.covering_shape), so it contains every one of those ellipses."""
-        s = self.state; v = self.velocity; s['torus_shape'] = []
-        for j, t in enumerate(self.targets):
-            seen = s['torus_shapes'][j]; late = seen[len(seen) // 2:]
-            if not late or any(x is None for x in late):
-                Sigma = None
-            else:
-                Sigma = _torus.covering_shape(late, v['torus_margin'])
-            t.use_shape(Sigma, v['reach']); s['torus_shape'].append(None if Sigma is None else np.asarray(Sigma).tolist())
-            axes = None if Sigma is None else np.sqrt(np.linalg.eigvalsh(Sigma)) * v['reach'] / (2 * np.pi)
-            self.emit('torus_sized', factor=j, frequencies=0 if t.idx is None else int(len(t.idx)),
-                      features=0 if t.idx is None else 2 * int(len(t.idx)) + 1, exact_dense=not t.torus_active,
-                      ellipse_semi_axes=None if axes is None else axes.tolist(), warmup_states=len(late))
+            for t in self.targets:
+                t.use_features(self.velocity['features'])
+            t = self.targets[0]
+            if not resuming:
+                self.emit('torus_features', requested=self.velocity['features'],
+                          features=0 if t.idx is None else 2 * int(len(t.idx)) + 1, exact_dense=not t.torus_active,
+                          alert_below_captured_variance=_torus.CAPTURED_ALERT)
 
     def fold_report(self, j, target, q, aux):
         beta = aux[0]
         g = target.g.geom(beta, target.affine(q))
         report = dict(flips=g['flips'], min_det=g['min_area_ratio'])
         if self.velocity['engine'] == 'torus':
-            report['torus'] = target.torus_certificates(q)
+            report['torus'] = cert = target.torus_certificates(q)
+            if cert['captured_variance'] < _torus.CAPTURED_ALERT:
+                self.emit('torus_accuracy_alert', factor=j, sweep=self.state['sweeps'], stage=self.state['stage'],
+                          captured_variance=cert['captured_variance'], reach=cert['reach'], features=cert['features'],
+                          note='outer range fine relative to the tissue (or the warp spread it): the fixed feature '
+                               'set no longer represents the kernel well; consider more features')
         self.emit('velocity_geometry', factor=j, sweep=self.state['sweeps'], **g,
                   **({'torus': report['torus']} if 'torus' in report else {}))
         return report

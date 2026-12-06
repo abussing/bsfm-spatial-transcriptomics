@@ -245,60 +245,46 @@ implied RMS wind speed at its median (`velocity_prior` event).
     away.
   - **Frequencies:** integer lattice points $k$, at physical frequency
     $\omega = (2\pi k/P)\,A^{-1}$. $A$ enters only through the spectral weights.
-  - **Index set: an ellipse.** A state needs exactly the $k$ with $|\omega| \le$
-    `reach`, which is the ellipse $k^\top\Sigma^{-1}k \le (\text{reach}/2\pi)^2$ with
-    $\Sigma^{-1} = \operatorname{diag}(1/P)\,A^{-1}A^{-\top}\operatorname{diag}(1/P)$.
-    (The earlier disc was sized for the worst direction and over-covered.)
-  - **Accuracy:** the remaining error is frequency truncation, certified per state by
-    `reach`, the smallest frequency just outside the index set. The SE spectral mass
-    beyond radius $r$ is $e^{-r^2/2}$: $3.7\times10^{-6}$ at the default 5.0.
+  - **Index set: fixed by the user.** The recipe gives the number of features
+    (`"features"`, e.g. 1,200 at 15,000 cells), chosen once and generously. It becomes
+    the lowest physical frequencies of the box around the unwarped tissue: the
+    half-plane of integer $k$ with the smallest $(k_x/E_x)^2 + (k_y/E_y)^2$, $E$ the
+    tissue extent (`torus.index_from_count`). It depends only on the tissue's shape and
+    the count, so it is known before the run and never changes: no warmup sizing, no
+    resizing, the same set on resume.
+  - **Accuracy:** the remaining error is frequency truncation. Every saved state reports
+    `captured_variance` $=\phi_i^\top\phi_i$, the share of the kernel's unit variance
+    the features represent (the same for every cell; about $1 - e^{-r^2/2}$ for
+    `reach` $r$, the smallest frequency left out, in inverse correlation lengths).
+    It falls when the outer range gets fine relative to the tissue ($A$ grows) or the
+    warp spreads the tissue out.
+  - **Alert, never a reaction:** below 0.999 captured (reach about 3.7) the runner emits
+    `torus_accuracy_alert` with the factor, sweep and numbers. Nothing in the chain
+    changes; more features would be a new run.
+  - **What 1,200 features cover:** for a square tissue, 600 frequencies fill a half disc
+    of radius about 19.5 in $k$, so reach stays above 3.7 while the box spans at most
+    $2\pi\cdot 19.5/3.7 \approx 33$ correlation lengths. With the 10% margin and the pad
+    of 4 correlation lengths on each side, that is an outer correlation length of at
+    least about 1/23 of the tissue width. Elongated tissues are similar, along each axis.
   - **Likelihood:** Woodbury when features < cells, otherwise $n \times n$. The
     Woodbury gradient is hand-derived, as in the TQFF feature likelihood: the only
     $O(nR^2)$ work is $\Phi M^{-1}$, and JAX differentiates everything upstream.
-  - **Dense fallback:** if the index set would need at least as many features as
-    cells, that factor uses the exact dense kernel (certificates report
-    `exact_dense`). The size is bounded in closed form before anything is allocated.
+  - **Dense fallback:** if the requested count is at least the number of cells, the
+    exact dense kernel is used for that tissue.
   - **Coverage certificate:** nearest wrap-around image by k-d tree, $O(n\log n)$.
 
 Accuracy against features on a near-isotropic 600-cell test state (torus minus dense):
 
-| Index set | Features | Log-likelihood error | Max gradient error |
+| Features | Captured variance | Log-likelihood error | Max gradient error |
 |---|---|---|---|
-| Disc, nominal reach 4.5 (earlier default; effective 4.75) | 377 | $5.4\times10^{-4}$ | $3.0\times10^{-2}$ |
-| Ellipse, reach 5.0 (default) | 355 | $2.0\times10^{-4}$ | $1.2\times10^{-2}$ |
-| Ellipse, reach 5.5 | 429 | $6.4\times10^{-6}$ | $4.5\times10^{-4}$ |
-
-On real states, at equal or better accuracy than the earlier disc, the ellipse needs
-1.1–2.2× fewer features: 2.17× for an anisotropic synthetic factor ($A$ singular
-values 1.24 and 0.51), 1.09–1.28× for the near-isotropic fan fits. Cost goes as $R^2$.
+| 201 | 0.9985 (reach 3.4) | $2.2\times10^{-2}$ | $5.4\times10^{-1}$ |
+| 401 | 0.999995 (reach 4.75) | $3.5\times10^{-4}$ | $1.8\times10^{-2}$ |
 
 Measured cost of the torus gradient at 15,000 cells (this machine, 2 threads): 905 ms
 at 797 features and 3.5 s at 1,961, after the hand gradient (it was 1.1 s and 5.5 s).
 For comparison, the TQFF feature likelihood itself takes 0.6 s at its 784 columns on
 the same machine. Neither is fast on a CPU; GPUs run this $O(nR^2)$ algebra in
 milliseconds.
-
-**Sizing the index set is a warmup decision, like the NUTS metric.** A fixed feature
-set can be accurate only up to a bounded extent of the warped tissue, so the set is
-sized once:
-
-1. During provisional warmup the set is sized at the initial state, and each factor's
-   ellipse shape $\Sigma_t$ is recorded after every transition.
-2. When provisional warmup ends, each factor's index set becomes the covering ellipse
-   of the second half of its warmup, times `torus_margin` (`torus_sized` event):
-$$
-\Sigma^* = \text{margin}^2\, c\,\bar\Sigma, \qquad
-c = \max_t \lambda_{\max}\!\left(\bar\Sigma^{-1/2}\Sigma_t\bar\Sigma^{-1/2}\right),
-$$
-   so $\Sigma^* \succeq \text{margin}^2\,\Sigma_t$ for every recorded state.
-3. It is then frozen for settling, final adaptation, production and any rewarm, and
-   stored in the chain state, so resume rebuilds the same target.
-
-If production later needs frequencies outside the set, accuracy degrades smoothly: the
-kernel becomes a slightly band-limited SE, which is still a valid smooth density. The
-per-state reach certificate reports this, and nothing in the chain reacts to it. A
-substantial shortfall means the frozen spec's margin was too small for that
-posterior, which is something to report and resize in a new run.
 
 ## Running
 
@@ -321,7 +307,7 @@ The recipe is the harmonic recipe plus a `velocity` block, with every key requir
 
 For `"flow": "mesh"` replace the grid keys with `"mesh_n"`; `"flow": "cells"` takes no
 extra keys. Keys belonging to another mode are refused.
-For `"engine": "torus"`, add `"reach"` (default 5.0) and `"torus_margin"` (e.g. 1.2). The `method_selection`
+For `"engine": "torus"`, add `"features"` (an integer, e.g. 1200). The `method_selection`
 must declare `velocity_warp` (and `torus_features` for the torus engine) in place of
 `harmonic_warp`. Preflight with
 `python -m bsfm.method_status --recipe RECIPE.json --model velocity [--torus]`.
@@ -329,24 +315,16 @@ HPC runs need a frozen spec and explicit authorization, as for every experiment.
 
 ## Status for review
 
-**Base.** This branch is built on `main` (297013e). The live line of development,
-`experiment/nugget-anchored-full-20261201`, has a feature-space GPU backend
-(`FeatureRunner`, `sampler/finite_features.py`, `sampler/gaussian_device.py`) and its
-own runner hooks (`make_target`, `make_kernel`, `joint_paint`, `saved_geometry`).
-The two hook refactors overlap, and the velocity code should move onto that branch.
+**Base.** This branch (`feature/velocity-warp-gpu`) is built on
+`experiment/nugget-anchored-full-20261201` and uses that branch's runner hooks
+(`prepare_state`, `make_kernel`, `joint_paint`, `make_orbit`, `saved_geometry`) and its
+device algebra. An earlier copy built on `main` (`feature/velocity-warp`) is kept, but
+it has no feature-space sweep.
 
 **Not yet scalable to 15k cells (open, highest priority).** The torus engine makes the
-NUTS likelihood low-rank, but the Gibbs sweep around it is still the `main` runner's:
-- `refresh_eta` / `draw_single_eta` build a dense $n \times n$ covariance per factor
-  (`VelocityFactorTarget.covariance`).
-- `draw_joint_eta` solves a $(kn) \times (kn)$ system.
-- `save_state` takes bank-cell kernels from `geometry()`, which forms $R = \Phi\Phi^\top$
-  ($n \times n$) even in torus mode.
-
-`FeatureRunner` replaces exactly these with feature-space versions (paint draws on the
-device, conjugate gradients for the joint draw, kernel subsets). Porting means giving
-`VelocityFactorTarget` that interface (`feature_geometry`, `draw_paint`,
-`kernel_subset`) using the torus features.
+NUTS likelihood low-rank, but the Gibbs sweep around it still forms dense $n \times n$
+covariances (paint draws, joint paint, saved kernels). The integration branch's device
+algebra replaces exactly these; see the next commit.
 
 **Settled, with evidence:**
 - **Velocity warp:** true-energy penalty, isotropic bending prior, grid flow (fold-free,
@@ -356,8 +334,7 @@ device, conjugate gradients for the joint draw, kernel subsets). Porting means g
   - The PC prior on the wind scale.
   - $\rho$ updated inside NUTS plus the centered interweaving step.
 - **Speed:**
-  - `potri` inverse, 1/30 grid, hand-derived torus gradient, elliptical index set, all
-    measured.
+  - `potri` inverse, 1/30 grid, hand-derived torus gradient, all measured.
   - Per-call overhead is negligible (JAX 0.004 ms, PyMC 0.03 ms per gradient), so a
     fully jitted target would not help.
 
@@ -397,10 +374,8 @@ packages (`h5py`, BlackJAX 1.3).
   warps (`bsfm.harmonic.prepare`, so this is misspecified for the velocity model):
   - Dense: provisional warmup through production, with no folds and no production
     divergences, at about 1 s per transition.
-  - Torus (an earlier sizing policy, built at reach 5.0): 12 retained draws, reach
-    at least 4.3, coverage at least 6.3, mean acceptance 0.87, no divergences. At 400
-    cells this design needs more features than cells, so under the current policy
-    those factors use the dense kernel; the torus pays off only on larger tissues.
+  - Torus (an earlier, warmup-sized index set at reach 5.0): 12 retained draws, reach
+    at least 4.3, coverage at least 6.3, mean acceptance 0.87, no divergences.
 - **Single-factor research fits (LAML, outside this repository):**
   - Fan: relative Frobenius covariance error 0.096 (stationary fit 0.594).
   - Swell/shrink bubbles: located with the correct sign; amplitude about 0.6 of

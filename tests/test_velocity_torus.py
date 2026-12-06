@@ -3,11 +3,13 @@ from pathlib import Path
 import numpy as np
 import jax
 import jax.numpy as jnp
+import pytest
 from bsfm.velocity.geometry import ThinPlateBasis, VelocityGeometry, SCALE
 from bsfm.velocity.target import VelocityFactorTarget
 from bsfm.velocity import torus
 
 FIX = Path(__file__).parent / 'fixtures' / 'velocity_basis'
+FEATURES = 401
 
 
 def pair(seed=0, ncell=600, scale=.45):
@@ -22,7 +24,7 @@ def pair(seed=0, ncell=600, scale=.45):
     for t in (dense, tor): t.set_context(u, ct, penalty=4.2, nugget=-1.3)
     q = np.r_[-.4, np.log(100.), np.arctanh(np.array([np.log(scale), .1, np.log(scale)]) / np.array([1.5, 2.5, 1.5])),
               rng.normal(0, .5, dense.dimension - 5)]
-    tor.prepare_torus(q)
+    tor.use_features(FEATURES)
     return dense, tor, q
 
 
@@ -78,13 +80,6 @@ def test_feature_heavy_reference_uses_exact_dense_kernel():
     assert tor.torus_certificates(q)['exact_dense']
 
 
-def test_index_size_is_known_before_allocation():
-    dense, tor, q = pair()
-    beta, _, _ = tor.coefficients(q); wz0 = SCALE * tor.g.cells(beta)
-    n = torus.lattice_radius(wz0, tor.affine(q))
-    assert 2 * len(tor.idx) + 1 <= torus.feature_count(n)
-
-
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
@@ -109,39 +104,43 @@ def test_hand_derived_woodbury_gradient_matches_autodiff():
     np.testing.assert_allclose(np.asarray(jax.grad(f_new)(z)), np.asarray(jax.grad(f_ref)(z)), rtol=1e-9, atol=1e-11)
 
 
-def test_ellipse_index_set_is_exactly_the_needed_frequencies():
+def test_fixed_index_set_has_the_requested_size_and_lowest_physical_frequencies():
+    extent = np.array([1.6, .7])                                                 # elongated tissue
+    for count in (3, 101, 1200, 1201):
+        idx = torus.index_from_count(extent, count)
+        assert 2 * len(idx) + 1 == count - (1 - count % 2)                       # count, rounded down to odd
+        assert np.all((idx[:, 0] > 0) | ((idx[:, 0] == 0) & (idx[:, 1] > 0)))     # one of each +-k pair
+        assert len(set(map(tuple, idx))) == len(idx)
+    small, big = torus.index_from_count(extent, 301), torus.index_from_count(extent, 1201)
+    assert set(map(tuple, small)) <= set(map(tuple, big))                         # nested in the count
+    E = extent / extent.max(); key = lambda k: ((k / E) ** 2).sum(1)
+    box = np.array([(a, b) for a in range(0, 60) for b in range(-60, 61) if a > 0 or b > 0], float)
+    assert key(big).max() <= np.sort(key(box))[len(big)] + 1e-12                  # nothing lower was left out
+    with pytest.raises(ValueError):
+        torus.index_from_count(extent, 2)
+
+
+def test_captured_variance_is_the_feature_norm_and_falls_as_the_range_gets_fine():
     rng = np.random.default_rng(12)
-    wz = jnp.asarray(rng.uniform(-6, 6, (300, 2)) * np.array([1.6, .7]))       # elongated tissue
-    A = np.array([[1.2, 0.], [.3, .55]])                                        # anisotropic affine
-    Sigma = torus.shape(wz, A); idx = torus.index_from_shape(Sigma)
-    Ai = np.linalg.inv(A); P = np.asarray(torus.periods(wz, jnp.asarray(Ai)))
-    mag = lambda k: np.sqrt((((2 * np.pi * k / P) @ Ai) ** 2).sum(1))
-    assert np.all(mag(idx) <= torus.REACH + 1e-9)                                # everything inside is needed
-    box = np.array([(a, b) for a in range(0, 40) for b in range(-40, 41) if a > 0 or b > 0], float)
-    needed = box[mag(box) <= torus.REACH]
-    assert len(needed) == len(idx)                                              # and nothing needed is missing
-    assert 2 * len(idx) + 1 <= torus.shape_feature_bound(Sigma)
-    disc = torus.index_from_radius(torus.lattice_radius(wz, A))
-    assert len(idx) < .6 * len(disc)                                            # the disc over-covers
-    cert = torus.certificates(np.asarray(wz) @ A.T, wz, A, idx)
-    assert cert['reach'] >= torus.REACH - 1e-9                                  # set-agnostic certificate
-
-
-def test_covering_shape_contains_every_ellipse():
-    rng = np.random.default_rng(13)
-    shapes = []
-    for _ in range(12):
-        M = rng.normal(size=(2, 2)); shapes.append(M @ M.T + .5 * np.eye(2))
-    C = torus.covering_shape(shapes, 1.)
-    for S in shapes:
-        assert np.linalg.eigvalsh(C - S).min() >= -1e-9
-    assert np.allclose(torus.covering_shape(shapes, 1.3), 1.69 * C)
+    wz = jnp.asarray(rng.uniform(-6, 6, (300, 2)) * np.array([1.6, .7]))
+    idx = jnp.asarray(torus.index_from_count(np.ptp(np.asarray(wz), axis=0), 401))
+    captured = []
+    for scale in (.4, .8, 1.6, 3.2):                                              # A grows: finer outer range
+        A = jnp.asarray(np.array([[scale, 0.], [.1, .8 * scale]]))
+        Phi = np.asarray(torus.features(wz, A, idx))
+        c = float(torus.captured_variance(wz, A, idx))
+        np.testing.assert_allclose((Phi ** 2).sum(1), c, rtol=1e-12)             # same for every cell
+        cert = torus.certificates(np.asarray(wz) @ np.asarray(A).T, wz, A, np.asarray(idx))
+        assert cert['captured_variance'] == pytest.approx(c)
+        assert c <= 1 + 1e-9 and c >= 1 - np.exp(-cert['reach'] ** 2 / 2) - .02  # ~ 1 - exp(-reach^2/2)
+        captured.append(c)
+    assert captured[0] > .999 and np.all(np.diff(captured) < 0) and captured[-1] < torus.CAPTURED_ALERT
 
 
 def test_coverage_certificate_matches_brute_force():
     rng = np.random.default_rng(14)
     wz = jnp.asarray(rng.uniform(-5, 5, (200, 2))); A = np.array([[.9, 0.], [.2, .8]]); z = np.asarray(wz) @ A.T
-    idx = torus.index_from_radius(5); cert = torus.certificates(z, wz, A, idx)
+    idx = torus.index_from_count((1., 1.), 91); cert = torus.certificates(z, wz, A, idx)
     P = np.asarray(torus.periods(wz, jnp.asarray(np.linalg.inv(A))))
     brute = min(float(np.sqrt(((z[:, None] - z[None] + A @ (P * np.array(m))) ** 2).sum(-1)).min())
                 for m in [(1, 0), (0, 1), (1, 1), (1, -1)])

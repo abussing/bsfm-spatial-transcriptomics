@@ -2,8 +2,8 @@
 
 The paint is approximated by a stationary unit-range squared-exponential GP on a periodic box
 (a torus) that is larger than the warped tissue. On a torus the kernel is an exact Fourier series
-over the lattice of frequencies that fit the box; we keep a FIXED elliptical index set, so the
-number of features never changes. Two properties keep the approximation clean while the warp moves:
+over the lattice of frequencies that fit the box; we keep a FIXED index set, so the number of
+features never changes. Two properties keep the approximation clean while the warp moves:
 
   * the box follows the tissue: its periods are recomputed at every evaluation from a smooth
     soft-max extent of the pre-affine coordinates plus a pad of PAD correlation lengths;
@@ -11,12 +11,14 @@ number of features never changes. Two properties keep the approximation clean wh
     weights analytically: features cos(nu.w), sin(nu.w) depend on w, weights on |A^{-T} nu|.
 
 So wrap-around images stay >= PAD correlation lengths away (error ~ exp(-PAD^2/2)), and the only
-remaining error is frequency truncation, reported per state by `certificates` (reach).
-A fixed feature set is accurate only up to a bounded extent (features ~ (reach * extent / 2 pi)^2),
-so the runner sizes the set once, from the extent explored during provisional warmup, and freezes
-it. Beyond that extent accuracy degrades smoothly (the kernel becomes a band-limited SE), which
-the per-state reach certificate reports. Features only pay off when there are fewer of them than
-cells; otherwise the exact dense kernel is used for that factor.
+remaining error is frequency truncation. The number of features is chosen once, generously, by
+the user (recipe "features"); `index_from_count` turns it into the lowest physical frequencies
+of the box around the unwarped tissue. Nothing is re-sized during the run. Truncation is reported
+per state by `certificates`: captured_variance = Phi_i . Phi_i (the fraction of the kernel's unit
+variance the features represent, the same for every cell) and reach (the smallest frequency left
+out, in inverse correlation lengths; captured ~ 1 - exp(-reach^2 / 2)). Both fall when the
+outer range becomes fine relative to the tissue (A grows) or the warp spreads the tissue out.
+Below CAPTURED_ALERT the runner logs an alert; nothing in the chain reacts to it.
 The likelihood is exact for the feature covariance vs Phi Phi^T + diag(vn + 1/u): Woodbury in
 feature space when there are fewer features than cells, an n x n Cholesky otherwise.
 """
@@ -26,7 +28,10 @@ import jax.numpy as jnp
 from .geometry import SCALE
 
 jax.config.update('jax_enable_x64', True)
-MARGIN, PAD, REACH, TAU = .10, 4., 5., .5
+MARGIN, PAD, TAU = .10, 4., .5
+# Alert below 99.9% of the kernel variance (reach about 3.7). On a 600-cell test state 201 features
+# captured 99.85% yet gave gradient errors of 0.5; 401 features (99.9995%) gave 0.02.
+CAPTURED_ALERT = .999
 
 
 def soft_extent(w, tau=TAU):
@@ -37,69 +42,33 @@ def periods(wz, Ai):
     return soft_extent(wz) * (1 + MARGIN) + PAD * jnp.sqrt(jnp.sum(Ai ** 2))
 
 
-def extent_scale(wz, A):
-    """P_max * sigma_max(A): the box size in correlation lengths along its widest direction,
-    which (times reach / 2 pi) is the lattice radius needed at this state."""
-    A = np.asarray(A); P = np.asarray(periods(jnp.asarray(wz), jnp.linalg.inv(jnp.asarray(A))))
-    return float(P.max() * np.linalg.svd(A, compute_uv=False)[0])
-
-
-def lattice_radius(wz0, A0, reach=REACH):
-    """Radius n of the index set needed for `reach` at a reference state."""
-    return int(np.ceil(reach * extent_scale(wz0, A0) / (2 * np.pi)))
-
-
-def feature_count(n):
-    """Upper bound on 2 * |index set| + 1 for lattice radius n (half disc of radius n)."""
-    return int(np.pi * (n + 1) ** 2 + 1)
-
-
-def index_from_radius(n):
-    """Half-plane disc of integer frequencies of radius n (isotropic: the tissue may turn or bend)."""
-    I, J = np.meshgrid(np.arange(0, n + 1), np.arange(-n, n + 1), indexing='ij'); I, J = I.ravel(), J.ravel()
-    keep = ((I > 0) | ((I == 0) & (J > 0))) & ((I / n) ** 2 + (J / n) ** 2 <= 1)
-    return np.c_[I[keep], J[keep]].astype(float)
-
-
-def shape(wz, A):
-    """Ellipse shape Sigma (2 x 2) of the frequencies a state needs: integer k with
-    |(2 pi k / P) A^-1| <= reach  <=>  k^T Sigma^-1 k <= (reach / 2 pi)^2,
-    Sigma^-1 = diag(1/P) A^-1 A^-T diag(1/P)."""
-    A = np.asarray(A, float); Ai = np.linalg.inv(A)
-    P = np.asarray(periods(jnp.asarray(wz), jnp.asarray(Ai)))
-    Q = np.diag(1 / P) @ Ai @ Ai.T @ np.diag(1 / P)
-    return np.linalg.inv(Q)
-
-
-def covering_shape(shapes, margin=1.):
-    """Smallest scaled average shape containing every given ellipse, times margin (on radius):
-    Sigma* = margin^2 c Sigma_bar, c = max_t lambda_max(Sigma_bar^-1/2 Sigma_t Sigma_bar^-1/2), so
-    Sigma* >= Sigma_t in the Loewner order for every t."""
-    S = np.asarray(shapes, float); bar = S.mean(0)
-    w, V = np.linalg.eigh(bar); root_inv = V @ np.diag(w ** -.5) @ V.T
-    c = max(float(np.linalg.eigvalsh(root_inv @ St @ root_inv).max()) for St in S)
-    return margin ** 2 * c * bar
-
-
-def shape_feature_bound(Sigma, reach=REACH):
-    """Upper bound on 2 * |index set| + 1 for the ellipse index set (known before allocation)."""
-    r = reach / (2 * np.pi); ev = np.linalg.eigvalsh(np.asarray(Sigma, float))
-    return int(np.pi * (r * np.sqrt(ev[0]) + 1.5) * (r * np.sqrt(ev[1]) + 1.5) + 1)
-
-
-def index_from_shape(Sigma, reach=REACH):
-    """Half-plane of integer frequencies inside the ellipse k^T Sigma^-1 k <= (reach / 2 pi)^2."""
-    Sigma = np.asarray(Sigma, float); r2 = (reach / (2 * np.pi)) ** 2; Si = np.linalg.inv(Sigma)
-    ext = np.ceil(np.sqrt(r2 * np.diag(Sigma))).astype(int)
+def index_from_count(extent, count):
+    """Fixed index set for `count` features (2 m + 1 with m = (count - 1) // 2), from the tissue's shape
+    alone. Box frequencies 2 pi k / P are isotropic when the periods P are proportional to the tissue
+    extent E, so this is the half-plane of integer k with the m smallest (k_x / E_x)^2 + (k_y / E_y)^2:
+    the lowest physical frequencies of the box around the unwarped tissue (ties broken by k)."""
+    m = (int(count) - 1) // 2
+    if m < 1:
+        raise ValueError('torus features must be at least 3')
+    E = np.asarray(extent, float); E = E / E.max()
+    r = np.sqrt(2 * m / (np.pi * E[0] * E[1])) + 2                    # ellipse radius holding > m points
+    ext = np.ceil(r * E).astype(int)
     I, J = np.meshgrid(np.arange(0, ext[0] + 1), np.arange(-ext[1], ext[1] + 1), indexing='ij')
     k = np.c_[I.ravel(), J.ravel()]
-    keep = ((k[:, 0] > 0) | ((k[:, 0] == 0) & (k[:, 1] > 0))) & (np.einsum('ij,jk,ik->i', k, Si, k) <= r2)
-    return k[keep].astype(float)
+    k = k[(k[:, 0] > 0) | ((k[:, 0] == 0) & (k[:, 1] > 0))]
+    key = (k[:, 0] / E[0]) ** 2 + (k[:, 1] / E[1]) ** 2
+    order = np.lexsort((k[:, 1], k[:, 0], key))
+    assert len(order) >= m
+    return k[order[:m]].astype(float)
 
 
-def index_set(wz0, A0, reach=REACH):
-    """Fixed index set sized at a reference state."""
-    return index_from_radius(lattice_radius(wz0, A0, reach))
+def captured_variance(wz, A, idx):
+    """Phi_i . Phi_i for the features below (identical for every cell): the share of the unit kernel
+    variance represented by the index set at this state (1 up to aliasing, exp(-PAD^2 / 2))."""
+    Ai = jnp.linalg.inv(A); P = periods(wz, Ai)
+    om = (2 * jnp.pi * idx / P) @ Ai
+    area = jnp.abs(jnp.linalg.det(A)) * P[0] * P[1]
+    return 2 * jnp.pi / area * (1 + 2 * jnp.sum(jnp.exp(-.5 * jnp.sum(om ** 2, 1))))
 
 
 def features(wz, A, idx):
@@ -181,7 +150,8 @@ def feature_loglik(Phi, logvs, logvn, u, obs):
 
 def certificates(z, wz, A, idx):
     """coverage: min distance between any cell pair and a wrap-around image (corr. lengths);
-    reach: smallest frequency magnitude on the index-set boundary (corr. lengths^-1)."""
+    reach: smallest frequency magnitude just outside the index set (corr. lengths^-1);
+    captured_variance: share of the unit kernel variance the features represent."""
     A = np.asarray(A); Ai = np.linalg.inv(A); P = np.asarray(periods(jnp.asarray(wz), jnp.asarray(Ai)))
     # nearest wrap-around image of any cell: k-d tree, O(n log n) (no n x n distance array)
     from scipy.spatial import cKDTree
@@ -195,4 +165,5 @@ def certificates(z, wz, A, idx):
     out = {tuple(p) for p in (full[:, None, :] + steps[None]).reshape(-1, 2)} - have
     out = np.array(sorted(out), float)
     reach = float(np.sqrt((((2 * np.pi * out / P) @ Ai) ** 2).sum(1)).min())
-    return dict(coverage=cover, reach=reach, features=2 * len(idx) + 1)
+    captured = float(captured_variance(jnp.asarray(wz), jnp.asarray(A), jnp.asarray(idx)))
+    return dict(coverage=cover, reach=reach, captured_variance=captured, features=2 * len(idx) + 1)
