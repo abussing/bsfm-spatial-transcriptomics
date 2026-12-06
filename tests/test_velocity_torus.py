@@ -33,6 +33,15 @@ def test_woodbury_equals_dense_on_same_features():
     np.testing.assert_allclose(float(torus.woodbury_loglik(jnp.asarray(Phi), .3, -1., jnp.asarray(u), jnp.asarray(obs))), ref, atol=1e-9)
 
 
+def test_observation_form_equals_woodbury_both_shapes():
+    rng = np.random.default_rng(2)
+    for n, R in ((60, 25), (30, 70)):
+        Phi = jnp.asarray(rng.normal(size=(n, R)) / 5); u = jnp.asarray(rng.uniform(.5, 2, n)); obs = jnp.asarray(rng.normal(size=n))
+        a = float(torus.woodbury_loglik(Phi, .3, -1., u, obs)); b = float(torus.observation_loglik(Phi, .3, -1., u, obs))
+        np.testing.assert_allclose(a, b, atol=1e-9)
+        np.testing.assert_allclose(float(torus.feature_loglik(Phi, .3, -1., u, obs)), a, atol=1e-9)
+
+
 def test_torus_matches_dense_value_and_gradient():
     dense, tor, q = pair()
     vd, gd = dense.value_gradient(q); vt, gt = tor.value_gradient(q)

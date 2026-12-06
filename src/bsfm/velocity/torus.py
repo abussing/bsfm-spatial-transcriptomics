@@ -12,7 +12,8 @@ number of features never changes. Two properties keep the approximation clean wh
 
 So wrap-around images stay >= PAD correlation lengths away (error ~ exp(-PAD^2/2)), and the only
 remaining error is frequency truncation, reported per state by `certificates` (reach).
-The likelihood uses the Woodbury identity with the heteroscedastic diagonal N + 1/u.
+The likelihood is exact for the feature covariance vs Phi Phi^T + diag(vn + 1/u): Woodbury in
+feature space when there are fewer features than cells, an n x n Cholesky otherwise.
 """
 import numpy as np
 import jax
@@ -60,6 +61,22 @@ def woodbury_loglik(Phi, logvs, logvn, u, obs):
     quad = obs @ (Di * obs) - c @ c
     logdet = jnp.sum(jnp.log(D)) + 2 * jnp.sum(jnp.log(jnp.diag(L))) + R * logvs
     return -.5 * (quad + logdet)
+
+
+def observation_loglik(Phi, logvs, logvn, u, obs):
+    """Same density as woodbury_loglik, via the n x n covariance (cheaper when R > n)."""
+    V = jnp.exp(logvs) * Phi @ Phi.T + jnp.diag(jnp.exp(logvn) + 1. / u)
+    L = jnp.linalg.cholesky(V)
+    c = jax.scipy.linalg.solve_triangular(L, obs, lower=True)
+    return -.5 * (c @ c) - jnp.sum(jnp.log(jnp.diag(L)))
+
+
+def feature_loglik(Phi, logvs, logvn, u, obs):
+    """Exact log density for the feature covariance, choosing the cheaper factorization.
+    The choice depends only on array shapes, so it is fixed at trace time."""
+    if Phi.shape[1] < Phi.shape[0]:
+        return woodbury_loglik(Phi, logvs, logvn, u, obs)
+    return observation_loglik(Phi, logvs, logvn, u, obs)
 
 
 def certificates(z, wz, A, idx):

@@ -85,7 +85,7 @@ class VelocityFactorTarget:
 
         def loglik(q, n, u, obs):
             wz, A = warped(q)
-            return _torus.woodbury_loglik(_torus.features(wz, A, idx), q[0], n, u, obs)
+            return _torus.feature_loglik(_torus.features(wz, A, idx), q[0], n, u, obs)
 
         self._torus_warped = jax.jit(warped)
         self._torus_vg = jax.jit(jax.value_and_grad(loglik, argnums=(0, 1)))
