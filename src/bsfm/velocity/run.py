@@ -49,6 +49,11 @@ from . import rho_prior
 from .prepare_basis import FILES
 
 KEYS = {'basis', 'engine', 'rho_prior', 'quad_sd', 'steps', 'interweave', 'flow'}
+# PyMC's full-metric adaptation (adapt_full) updates in windows of 101, then 202 transitions; a metric
+# learned from fewer than two windows barely differs from the identity. Sandbox measurements: 40
+# tuning transitions left the posterior width ratio under the learned metric at 53 and trajectories
+# at the depth cap; 300 brought it to about 7 and raised effective samples per evaluation about 5x.
+ADAPTATION_MINIMUM = 101 + 202
 FLOW_KEYS = {'grid': {'grid_spacing', 'grid_margin'}, 'cells': set(), 'mesh': {'mesh_n'}}
 
 
@@ -124,6 +129,10 @@ class VelocityRunner(Runner):
             s['torus_shapes'] = [[] for _ in range(self.k)]
             s['torus_shape'] = None
             self.emit('velocity_prior', **self.prior_summary())
+            short = {k: int(self.recipe[k]) for k in ('provisional', 'adaptation') if int(self.recipe[k]) < ADAPTATION_MINIMUM}
+            if short:
+                self.emit('adaptation_short', transitions=short, minimum=ADAPTATION_MINIMUM,
+                          note='full-metric adaptation needs two PyMC windows; expect long NUTS trajectories')
         if self.velocity['engine'] == 'torus':
             for j, t in enumerate(self.targets):
                 if s['torus_shape'] is None:

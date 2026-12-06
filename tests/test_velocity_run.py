@@ -93,7 +93,9 @@ def test_dense_schedule_reaches_production_and_resumes_exactly(prepared, tmp_pat
     assert all(np.isfinite(q).all() for q in a['state']['q'])
     events = [json.loads(line) for line in (tmp_path / 'a' / 'events.jsonl').open()]
     names = {e['event'] for e in events}
-    assert {'velocity_prior', 'velocity_transition', 'velocity_geometry'} <= names
+    assert {'velocity_prior', 'velocity_transition', 'velocity_geometry', 'adaptation_short'} <= names
+    short = next(e for e in events if e['event'] == 'adaptation_short')
+    assert short['transitions'] == {'provisional': 4, 'adaptation': 4} and short['minimum'] == 303
     # Geometry is reported for every saved state. (No fold-freeness assertion here: an 81-cell chain
     # with a few warmup steps can visit near-blowup quadratic warps; folds are a reported diagnostic.)
     geometry = [e for e in events if e['event'] == 'velocity_geometry']
