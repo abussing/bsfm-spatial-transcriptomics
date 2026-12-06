@@ -17,9 +17,19 @@ Basis handling (thin plate of order m, here m = 3):
 Evaluation reproduces mgcv's PredictMat (validated in tests); the radial function for
 d = 2 is  eta(r) = c_m r^(2m-2) log r.
 
-The flow is integrated for the mesh nodes (a regular grid over the cells' bounding box);
-cells are read off by fixed barycentric weights. The flow of a smooth velocity field is a
-diffeomorphism; the piecewise-linear mesh map is checked for folds (`geom`).
+How cells are moved (`flow`), all with the same RK4 integration of the same wind:
+  * 'cells': every cell follows the exact thin-plate wind. Exact up to RK4; cost per wind
+    lookup is one radial evaluation per knot.
+  * 'grid': the thin-plate wind is tabulated on a large fixed grid and read back by cubic
+    B-spline interpolation; every cell follows that wind. Because the wind is steady, the table
+    is a fixed linear map of the coefficients, M beta (basis at the grid nodes with the B-spline
+    prefilter folded in, built once), so each lookup touches 16 grid values. The interpolated
+    wind is C^2 in x, so paths crossing grid cells cause no gradient jumps, and cells still follow
+    a smooth wind, so the flow is fold-free whatever the interpolation error. A path whose
+    stencil leaves the grid makes that state non-finite (rejected by the target).
+  * 'mesh': the flow is integrated for the nodes of a regular mesh over the cells' bounding
+    box and cells are read off by fixed barycentric weights (piecewise-linear map, fold-checked
+    by triangle orientation).
 """
 import json
 import math
@@ -120,21 +130,76 @@ def barycentric(nodes, tri, pts):
     return P
 
 
+def cubic_weights(t):
+    """Uniform cubic B-spline weights for nodes i-1, i, i+1, i+2 at fractional position t in [0, 1)."""
+    t2 = t * t; t3 = t2 * t
+    return jnp.stack([(1 - t) ** 3, 3 * t3 - 6 * t2 + 4, -3 * t3 + 3 * t2 + 3 * t + 1, t3], -1) / 6.
+
+
+class WindGrid:
+    """Fixed grid for the tabulated wind: nodes, spacing, and the precomputed coefficient map M."""
+
+    def __init__(self, basis, lo, hi, spacing, margin, chunk=4096):
+        from scipy.ndimage import spline_filter
+        extent = float(np.max(hi - lo))
+        self.h = float(spacing) * extent
+        self.origin = np.asarray(lo, float) - margin * extent
+        top = np.asarray(hi, float) + margin * extent
+        self.shape = tuple(int(n) for n in np.ceil((top - self.origin) / self.h).astype(int) + 1)
+        gx = self.origin[0] + self.h * np.arange(self.shape[0])
+        gy = self.origin[1] + self.h * np.arange(self.shape[1])
+        nodes = np.stack(np.meshgrid(gx, gy, indexing='ij'), -1).reshape(-1, 2)
+        B = np.concatenate([np.asarray(basis(jnp.asarray(nodes[i:i + chunk]))) for i in range(0, len(nodes), chunk)])
+        B = B.reshape(*self.shape, basis.q)
+        # Exact cubic B-spline interpolation of every basis column (mirror boundary; lookups never
+        # use the boundary rows, see `inside`). Linear, so it folds into one fixed matrix.
+        M = np.stack([spline_filter(B[..., j], order=3, mode='mirror') for j in range(basis.q)], -1)
+        self.M = jnp.asarray(M.reshape(-1, basis.q))
+        self.nodes = nodes
+
+    def wind(self, coef, x):
+        """Interpolated wind at points x (N x 2) from grid coefficients coef (G x 2); and in-grid mask."""
+        n0, n1 = self.shape
+        u = (x - self.origin) / self.h
+        i = jnp.floor(u).astype(jnp.int32); t = u - i
+        wx, wy = cubic_weights(t[:, 0]), cubic_weights(t[:, 1])
+        inside = (i[:, 0] >= 1) & (i[:, 0] <= n0 - 3) & (i[:, 1] >= 1) & (i[:, 1] <= n1 - 3)
+        off = jnp.arange(-1, 3)
+        ix = jnp.clip(i[:, :1] + off, 0, n0 - 1); iy = jnp.clip(i[:, 1:] + off, 0, n1 - 1)
+        vals = coef[ix[:, :, None] * n1 + iy[:, None, :]]                       # N x 4 x 4 x 2
+        return jnp.einsum('na,nb,nabc->nc', wx, wy, vals), inside
+
+
 class VelocityGeometry:
     """Cells s -> warped coordinates z for coefficient vector beta (2*q) and affine A."""
 
-    def __init__(self, s, basis, mesh_n=21, steps=4, margin=1e-9):
+    def __init__(self, s, basis, flow='mesh', steps=4, mesh_n=21, grid_spacing=1 / 60, grid_margin=1.,
+                 margin=1e-9, check_cells=256):
         self.s = np.asarray(s, float)
         self.basis = basis
         self.q = basis.q
         self.steps = int(steps)
-        lo = self.s.min(0) - margin; hi = self.s.max(0) + margin
-        self.nodes, self.tri = square_mesh(lo, hi, mesh_n)
-        self.P = barycentric(self.nodes, self.tri, self.s)
-        self._P = jnp.array(self.P); self._nodes = jnp.array(self.nodes)
-        self._flow_nodes = jax.jit(self._flow)
-        self._cells = jax.jit(lambda beta: self._P @ self._flow(beta, self._nodes))
-        self._cells_vjp = jax.jit(lambda beta, ct: jax.vjp(lambda b: self._P @ self._flow(b, self._nodes), beta)[1](ct)[0])
+        self.mode = flow
+        self._s = jnp.array(self.s)
+        lo, hi = self.s.min(0), self.s.max(0)
+        if flow == 'mesh':
+            self.nodes, self.tri = square_mesh(lo - margin, hi + margin, mesh_n)
+            self.P = barycentric(self.nodes, self.tri, self.s)
+            self._P = jnp.array(self.P); self._nodes = jnp.array(self.nodes)
+            self._flow_nodes = jax.jit(self._flow)
+            self.positions = lambda beta: self._P @ self._flow(beta, self._nodes)
+        elif flow == 'cells':
+            self.positions = lambda beta: self._flow(beta, self._s)
+        elif flow == 'grid':
+            self.grid = WindGrid(basis, lo, hi, grid_spacing, grid_margin)
+            self.positions = lambda beta: self._grid_flow(self.grid_coef(beta), self._s)
+        else:
+            raise ValueError('flow must be mesh, cells or grid')
+        self._cells = jax.jit(self.positions)
+        self._cells_vjp = jax.jit(lambda beta, ct: jax.vjp(self.positions, beta)[1](ct)[0])
+        self.check = np.sort(np.random.default_rng(0).choice(len(self.s), min(check_cells, len(self.s)), replace=False))
+        self._exact_check = jax.jit(lambda beta: self._flow(beta, self._s[self.check]))
+        self._jacobians = jax.jit(jax.vmap(jax.jacfwd(self._point_map, argnums=1), in_axes=(None, 0)))
 
     def velocity(self, beta, x):
         G = beta.reshape(2, self.q); B = self.basis(x)
@@ -147,6 +212,24 @@ class VelocityGeometry:
             k3 = self.velocity(beta, x + .5 * h * k2); k4 = self.velocity(beta, x + h * k3)
             x = x + h / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
         return x
+
+    def grid_coef(self, beta):
+        return self.grid.M @ beta.reshape(2, self.q).T                          # G x 2
+
+    def _grid_flow(self, coef, x):
+        h = 1. / self.steps; ok = jnp.ones(x.shape[0], bool)
+        for _ in range(self.steps):
+            k1, a = self.grid.wind(coef, x); k2, b = self.grid.wind(coef, x + .5 * h * k1)
+            k3, c = self.grid.wind(coef, x + .5 * h * k2); k4, d = self.grid.wind(coef, x + h * k3)
+            ok = ok & a & b & c & d
+            x = x + h / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+        return jnp.where(ok[:, None], x, jnp.nan)
+
+    def _point_map(self, beta, x):
+        """The flow map of one point, as used by this mode (for Jacobian diagnostics)."""
+        if self.mode == 'grid':
+            return self._grid_flow(self.grid_coef(beta), x[None])[0]
+        return self._flow(beta, x[None])[0]
 
     def flow(self, beta, x, steps=None):
         return np.asarray(self._flow(jnp.asarray(beta), jnp.asarray(x), steps))
@@ -164,12 +247,32 @@ class VelocityGeometry:
     def node_map(self, beta):
         return np.asarray(self._flow_nodes(jnp.asarray(beta), self._nodes))
 
-    def geom(self, beta):
-        """Fold check of the piecewise-linear mesh map plus area-change summary (tissue units)."""
-        W = self.node_map(beta); v0 = self.nodes[self.tri]; v1 = W[self.tri]
-        J0 = np.stack([v0[:, 1] - v0[:, 0], v0[:, 2] - v0[:, 0]], -1)
-        J1 = np.stack([v1[:, 1] - v1[:, 0], v1[:, 2] - v1[:, 0]], -1)
-        ratio = np.linalg.det(J1) / np.linalg.det(J0)
-        return dict(flips=int(np.sum(ratio <= 0)), min_area_ratio=float(ratio.min()),
-                    max_area_ratio=float(ratio.max()),
-                    mean_log_area=float(np.mean(np.log(np.maximum(ratio, 1e-300)))))
+    def geom(self, beta, A=None):
+        """Fold and accuracy diagnostics for one state.
+
+        flips / area ratios: triangle orientation and area change ('mesh'), or the determinant of
+        the per-cell Jacobian of the discrete flow map ('cells', 'grid'). approx_error (mesh,
+        grid): largest gap, over a fixed subset of cells, between this mode's cell positions and
+        the exact flow with the same RK4 steps, in tissue units and (if A is given) in
+        correlation lengths of the warped space."""
+        beta = jnp.asarray(beta)
+        if self.mode == 'mesh':
+            W = self.node_map(beta); v0 = self.nodes[self.tri]; v1 = W[self.tri]
+            J0 = np.stack([v0[:, 1] - v0[:, 0], v0[:, 2] - v0[:, 0]], -1)
+            J1 = np.stack([v1[:, 1] - v1[:, 0], v1[:, 2] - v1[:, 0]], -1)
+            ratio = np.linalg.det(J1) / np.linalg.det(J0)
+        else:
+            ratio = np.linalg.det(np.asarray(self._jacobians(beta, self._s)))
+        finite = np.isfinite(ratio)
+        out = dict(flips=int(np.sum(~finite | (ratio <= 0))),
+                   min_area_ratio=float(ratio[finite].min()) if finite.any() else float('nan'),
+                   max_area_ratio=float(ratio[finite].max()) if finite.any() else float('nan'),
+                   mean_log_area=float(np.mean(np.log(np.maximum(ratio[finite], 1e-300)))) if finite.any() else float('nan'))
+        if self.mode == 'grid':
+            out['out_of_grid'] = int(np.sum(~np.isfinite(self.cells(beta)).all(1)))
+        if self.mode != 'cells':
+            gap = self.cells(beta)[self.check] - np.asarray(self._exact_check(beta))
+            out['approx_error'] = float(np.max(np.linalg.norm(gap, axis=1)))
+            if A is not None:
+                out['approx_error_corr'] = float(np.max(np.linalg.norm(SCALE * gap @ np.asarray(A).T, axis=1)))
+        return out

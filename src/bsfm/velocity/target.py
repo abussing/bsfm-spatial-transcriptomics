@@ -108,7 +108,7 @@ class VelocityFactorTarget:
             return
         self.torus_active = True
         self.idx = _torus.index_from_radius(int(radius))
-        idx = jnp.asarray(self.idx); P, nodes, flow = self.g._P, self.g._nodes, self.g._flow
+        idx = jnp.asarray(self.idx); positions = self.g.positions
         mask = jnp.asarray(self.pen_mask); pvec = jnp.asarray(self.p); qc = self.q_coef
         widths = jnp.asarray(WIDTHS); quad_sd = self.quad_sd
 
@@ -118,7 +118,7 @@ class VelocityFactorTarget:
             beta = (q[5:].reshape(2, qc) * scale[None]).ravel()
             a, c, d = widths * jnp.tanh(q[2:5])
             A = jnp.array([[jnp.exp(a), 0.], [c, jnp.exp(d)]])
-            return SCALE * (P @ flow(beta, nodes)), A
+            return SCALE * positions(beta), A
 
         def loglik(q, n, u, obs):
             wz, A = warped(q)
