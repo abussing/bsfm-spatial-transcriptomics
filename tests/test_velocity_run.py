@@ -15,18 +15,19 @@ STATE = ['loading', 'eta', 'alpha', 'zeta', 'sigma2', 'phi', 'delta', 'tau', 'q'
          'velocity_reference', 'velocity_invalid']
 
 
-def block(basis, engine='dense'):
+def block(basis, engine='dense', flow='grid'):
     v = dict(basis=str(basis), engine=engine, rho_mean=float(RHO_MEAN), rho_sd=2.5, quad_sd=QUAD_SD,
-             mesh_n=11, steps=4, interweave=True)
+             steps=4, interweave=True, flow=flow)
+    v.update(dict(grid=dict(grid_spacing=1 / 30, grid_margin=1.5), mesh=dict(mesh_n=11), cells={})[flow])
     if engine == 'torus':
         v.update(reach=4.5, torus_margin=1.2)
     return v
 
 
-def recipe(basis, engine='dense', **extra):
+def recipe(basis, engine='dense', flow='grid', **extra):
     comps = ['harmonic_runner_schedule', 'variance_nugget_split', 'velocity_warp'] + (['torus_features'] if engine == 'torus' else [])
     r = dict(provisional=4, settle=2, adaptation=4, draws=4, depth=3, window=25, cooldown=2, maximum_sweeps=30,
-             velocity=block(basis, engine),
+             velocity=block(basis, engine, flow),
              method_selection=dict(schema_version=1, intent='experiment', baseline_reference='harmonic runner',
                                    purpose='unit test', experimental_components=comps))
     r.update(extra)
@@ -56,8 +57,14 @@ def run(root, out, r, steps):
 def test_recipe_block_must_state_every_choice(tmp_path):
     v = block(tmp_path)
     assert velocity_settings(dict(velocity=v)) is v
+    for flow in ('grid', 'cells', 'mesh'):
+        assert velocity_settings(dict(velocity=block(tmp_path, flow=flow)))['flow'] == flow
+    grid = block(tmp_path)
     for bad in ({k: x for k, x in v.items() if k != 'rho_sd'}, dict(v, extra=1), dict(v, engine='lattice'),
-                dict(v, interweave=1), dict(v, engine='torus'), dict(block(tmp_path, 'torus'), torus_margin=.9)):
+                dict(v, interweave=1), dict(v, engine='torus'), dict(block(tmp_path, 'torus'), torus_margin=.9),
+                dict(v, flow='triangles'), dict(grid, mesh_n=21), {k: x for k, x in grid.items() if k != 'grid_margin'},
+                dict(grid, grid_spacing=0.), dict(block(tmp_path, flow='cells'), grid_spacing=.01),
+                dict(block(tmp_path, flow='mesh'), mesh_n=2)):
         with pytest.raises(ValueError):
             velocity_settings(dict(velocity=bad))
     with pytest.raises(ValueError):
@@ -73,9 +80,10 @@ def test_basis_must_match_cells(prepared, tmp_path):
         VelocityRunner(root, tmp_path / 'out', RULE, 171, recipe(other))
 
 
-def test_dense_schedule_reaches_production_and_resumes_exactly(prepared, tmp_path):
+@pytest.mark.parametrize('flow', ['grid', 'mesh'])
+def test_dense_schedule_reaches_production_and_resumes_exactly(prepared, tmp_path, flow):
     root, basis = prepared
-    r = recipe(basis)
+    r = recipe(basis, flow=flow)
     a = run(root, tmp_path / 'a', r, 36)
     run(root, tmp_path / 'b', r, 17); b = run(root, tmp_path / 'b', r, 19)
     for key in STATE:
@@ -90,12 +98,14 @@ def test_dense_schedule_reaches_production_and_resumes_exactly(prepared, tmp_pat
     # with a few warmup steps can visit near-blowup quadratic warps; folds are a reported diagnostic.)
     geometry = [e for e in events if e['event'] == 'velocity_geometry']
     assert len(geometry) >= 4 and len(geometry) % 4 == 0          # one per factor per saved state
-    assert all({'flips', 'min_area_ratio', 'max_area_ratio'} <= set(e) for e in geometry)
+    assert all({'flips', 'nonfinite', 'min_area_ratio', 'max_area_ratio', 'approx_error_corr'} <= set(e) for e in geometry)
+    if flow == 'grid':
+        assert all('out_of_grid' in e for e in geometry)
     # Resume with a different basis file is refused (basis is part of the run identity).
     other = tmp_path / 'basis2'; shutil.copytree(basis, other)
     (other / 'meta.json').write_text((other / 'meta.json').read_text() + ' ')
     with pytest.raises(ValueError, match='drift'):
-        VelocityRunner(root, tmp_path / 'a', RULE, 171, recipe(other))
+        VelocityRunner(root, tmp_path / 'a', RULE, 171, recipe(other, flow=flow))
 
 
 def test_interweaving_off_leaves_rho_to_nuts(prepared, tmp_path):
@@ -137,3 +147,9 @@ def test_torus_index_set_is_sized_in_warmup_then_frozen(prepared, tmp_path):
     assert runner.state['stage'] == 'cooldown'
     assert list(runner.state['torus_radius']) == radii and [t.radius for t in runner.targets] == radii
     runner.log.close()
+
+
+def test_exact_cell_flow_runs(prepared, tmp_path):
+    root, basis = prepared
+    state = run(root, tmp_path / 'e', recipe(basis, flow='cells'), 6)
+    assert all(np.isfinite(q).all() for q in state['state']['q'])

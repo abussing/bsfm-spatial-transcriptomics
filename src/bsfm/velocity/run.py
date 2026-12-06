@@ -9,8 +9,15 @@ centered interweaving update of rho (bsfm.velocity.smoothing).
 Recipe block (all keys required, so the frozen spec states every modelling choice):
 
     "velocity": {"basis": DIR, "engine": "dense" | "torus", "rho_mean": float, "rho_sd": float,
-                 "quad_sd": float, "mesh_n": int, "steps": int, "interweave": bool,
-                 "reach": float, "torus_margin": float  (torus only)}
+                 "quad_sd": float, "steps": int, "interweave": bool, "flow": "grid" | "cells" | "mesh",
+                 "grid_spacing": float, "grid_margin": float   (flow "grid": fractions of the
+                                                                tissue's longest side),
+                 "mesh_n": int                                 (flow "mesh"),
+                 "reach": float, "torus_margin": float         (engine "torus")}
+
+Flow modes (bsfm.velocity.geometry): "grid" tabulates the thin-plate wind on a fixed grid and
+every cell follows it (smooth, fold-free, fast); "cells" follows the exact wind per cell;
+"mesh" interpolates a node flow with triangles.
 
 Torus engine: a fixed feature set is accurate only up to a bounded extent of the warped tissue
 in correlation lengths (features grow like (reach * extent / 2 pi)^2). Like the NUTS metric, the
@@ -36,14 +43,17 @@ from .target import VelocityFactorTarget, WIDTHS
 from .smoothing import interweave_rho
 from .prepare_basis import FILES
 
-KEYS = {'basis', 'engine', 'rho_mean', 'rho_sd', 'quad_sd', 'mesh_n', 'steps', 'interweave'}
+KEYS = {'basis', 'engine', 'rho_mean', 'rho_sd', 'quad_sd', 'steps', 'interweave', 'flow'}
+FLOW_KEYS = {'grid': {'grid_spacing', 'grid_margin'}, 'cells': set(), 'mesh': {'mesh_n'}}
 
 
 def velocity_settings(recipe):
     v = recipe.get('velocity')
     if not isinstance(v, dict):
         raise ValueError('Velocity recipe requires a "velocity" block; see bsfm.velocity.run')
-    need = KEYS | ({'reach', 'torus_margin'} if v.get('engine') == 'torus' else set())
+    if v.get('flow') not in FLOW_KEYS:
+        raise ValueError('velocity flow must be grid, cells or mesh')
+    need = KEYS | FLOW_KEYS[v['flow']] | ({'reach', 'torus_margin'} if v.get('engine') == 'torus' else set())
     if set(v) != need:
         raise ValueError('velocity block keys must be exactly ' + ', '.join(sorted(need))
                          + '; missing=' + str(sorted(need - set(v))) + ' unused=' + str(sorted(set(v) - need)))
@@ -51,8 +61,12 @@ def velocity_settings(recipe):
         raise ValueError('velocity engine must be dense or torus')
     if type(v['interweave']) is not bool:
         raise ValueError('velocity interweave must be a JSON boolean')
-    if not (v['rho_sd'] > 0 and v['quad_sd'] > 0 and int(v['mesh_n']) >= 3 and int(v['steps']) >= 1):
-        raise ValueError('velocity rho_sd, quad_sd must be positive; mesh_n >= 3; steps >= 1')
+    if not (v['rho_sd'] > 0 and v['quad_sd'] > 0 and int(v['steps']) >= 1):
+        raise ValueError('velocity rho_sd, quad_sd must be positive; steps >= 1')
+    if v['flow'] == 'mesh' and not int(v['mesh_n']) >= 3:
+        raise ValueError('velocity mesh_n must be >= 3')
+    if v['flow'] == 'grid' and not (0 < v['grid_spacing'] <= .25 and v['grid_margin'] > 0):
+        raise ValueError('velocity grid_spacing must be in (0, 0.25] and grid_margin positive')
     if v['engine'] == 'torus' and not (v['reach'] > 0 and v['torus_margin'] >= 1):
         raise ValueError('torus reach must be positive and torus_margin >= 1')
     return v
@@ -79,7 +93,9 @@ class VelocityRunner(Runner):
         if record.get('status') != 'admitted':
             raise ValueError('Velocity basis was not admitted by prepare_basis')
         self.basis = ThinPlateBasis(directory)
-        self.vgeometry = VelocityGeometry(self.data['slocs'], self.basis, mesh_n=int(v['mesh_n']), steps=int(v['steps']))
+        flow = dict(mesh=dict(mesh_n=int(v.get('mesh_n', 0))), cells={},
+                    grid=dict(grid_spacing=v.get('grid_spacing'), grid_margin=v.get('grid_margin')))[v['flow']]
+        self.vgeometry = VelocityGeometry(self.data['slocs'], self.basis, flow=v['flow'], steps=int(v['steps']), **flow)
         self.targets = [VelocityFactorTarget(self.vgeometry, self.g, self.c, rho_mean=v['rho_mean'], rho_sd=v['rho_sd'],
                                              engine=v['engine'], quad_sd=v['quad_sd']) for _ in range(self.k)]
 
@@ -131,7 +147,7 @@ class VelocityRunner(Runner):
 
     def fold_report(self, j, target, q, aux):
         beta = aux[0]
-        g = target.g.geom(beta)
+        g = target.g.geom(beta, target.affine(q))
         report = dict(flips=g['flips'], min_det=g['min_area_ratio'])
         if self.velocity['engine'] == 'torus':
             report['torus'] = target.torus_certificates(q)
