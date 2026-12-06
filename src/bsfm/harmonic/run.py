@@ -96,6 +96,7 @@ class Runner:
               for f in source.rglob('*.py')}
         hashes={f.name:hashlib.sha256(f.read_bytes()).hexdigest()
                 for f in (root/'data.npz',root/'gpinit.npz',root/'bank.npz',rule)}
+        hashes.update(self.identity_inputs())
         self.identity=dict(code=code,inputs=hashes,model=model,seed=seed,recipe=recipe,
                            method_selection=method_receipt)
         if initial is not None:
@@ -163,6 +164,10 @@ class Runner:
         aff=np.array([np.log(1/(SCALE*ell)),0,np.log(1/(SCALE*ell))])
         aff=np.clip(aff,-.95*WIDTHS,.95*WIDTHS)
         return np.r_[np.log(alpha**2*.5),0.,np.arctanh(aff/WIDTHS),np.zeros(2*self.p.q)]
+
+    def identity_inputs(self):
+        """Extra input files (name -> sha256) that pin the scientific target; checked on resume."""
+        return {}
 
     def after_state_ready(self):
         """Called once the chain state exists (fresh or resumed), before any kernel is built."""
