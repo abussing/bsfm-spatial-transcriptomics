@@ -103,8 +103,12 @@ class VelocityRunner(Runner):
                     grid=dict(grid_spacing=v.get('grid_spacing'), grid_margin=v.get('grid_margin')))[v['flow']]
         self.vgeometry = VelocityGeometry(self.data['slocs'], self.basis, flow=v['flow'], steps=int(v['steps']), **flow)
         self.rho_prior = rho_prior.from_recipe(v['rho_prior'])
-        self.targets = [VelocityFactorTarget(self.vgeometry, self.g, self.c, rho_prior=self.rho_prior,
-                                             engine=v['engine'], quad_sd=v['quad_sd']) for _ in range(self.k)]
+        self.targets = [self.make_velocity_target() for _ in range(self.k)]
+
+    def make_velocity_target(self):
+        v = self.velocity
+        return VelocityFactorTarget(self.vgeometry, self.g, self.c, rho_prior=self.rho_prior,
+                                    engine=v['engine'], quad_sd=v['quad_sd'])
 
     def identity_inputs(self):
         directory = Path(self.velocity['basis'])

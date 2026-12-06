@@ -94,6 +94,8 @@ def leapfrog_summary(run, epoch=None):
 
 def diagnose(root, out, rule, seed, recipe, h=1e-4):
     from .run import VelocityRunner
+    if 'numerical_backend' in recipe:                     # a run of the device-backed feature runner
+        from .feature import VelocityFeatureRunner as VelocityRunner
     out = Path(out)
     with tempfile.TemporaryDirectory() as scratch, warnings.catch_warnings():
         warnings.simplefilter('ignore')

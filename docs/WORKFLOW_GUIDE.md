@@ -426,5 +426,7 @@ are separate from scientific recovery evidence; it is not a production default.
 The opt-in [velocity-warp extension](velocity-factor.md) runs the same schedule with a
 per-factor velocity-field warp (mgcv thin-plate m=3 wind with the true bending energy, cells
 carried by a tabulated smooth wind, outer affine, learned smoothing with interweaving) and an
-optional torus feature engine. It needs a per-root basis from `bsfm.velocity.prepare_basis`;
-it is experimental.
+optional torus feature engine with a fixed, user-chosen number of features. It needs a per-root
+basis from `bsfm.velocity.prepare_basis`; it is experimental. For large tissues,
+`bsfm.velocity.feature` runs the whole Gibbs sweep in torus feature space on a CPU or GPU
+device (no n x n matrices), reusing the harmonic feature backend's device algebra.

@@ -269,8 +269,9 @@ implied RMS wind speed at its median (`velocity_prior` event).
   - **Likelihood:** Woodbury when features < cells, otherwise $n \times n$. The
     Woodbury gradient is hand-derived, as in the TQFF feature likelihood: the only
     $O(nR^2)$ work is $\Phi M^{-1}$, and JAX differentiates everything upstream.
-  - **Dense fallback:** if the requested count is at least the number of cells, the
-    exact dense kernel is used for that tissue.
+  - **Dense fallback (CPU runner only):** if the requested count is at least the number
+    of cells, `VelocityRunner` uses the exact dense kernel for that tissue. The feature
+    runner has no dense path and refuses at start-up.
   - **Coverage certificate:** nearest wrap-around image by k-d tree, $O(n\log n)$.
 
 Accuracy against features on a near-isotropic 600-cell test state (torus minus dense):
@@ -285,6 +286,31 @@ at 797 features and 3.5 s at 1,961, after the hand gradient (it was 1.1 s and 5.
 For comparison, the TQFF feature likelihood itself takes 0.6 s at its 784 columns on
 the same machine. Neither is fast on a CPU; GPUs run this $O(nR^2)$ algebra in
 milliseconds.
+
+## Feature-space Gibbs sweep (`bsfm.velocity.feature`)
+
+`VelocityRunner` evaluates the NUTS target in feature space with the torus engine, but
+its paint draws, joint paint, orbit moves and saved kernels use the harmonic runner's
+dense $n \times n$ covariance. `VelocityFeatureRunner` replaces those four pieces with
+the integration branch's device algebra (`bsfm.sampler.gaussian_device`, the kernels
+the harmonic `FeatureRunner` uses), applied to the torus features $\Phi$ of the
+current warp:
+
+| Gibbs piece | Feature-space version |
+|---|---|
+| Single paint $\eta_j \mid \cdot$ | `gaussian_device.single_paint` ($R \times R$ Cholesky) |
+| Joint paint | `gaussian_device.draw_joint` (canonical feature PCG, actual residual checked) |
+| Orbit moves | `harmonic.feature_target.FeatureOrbits` |
+| Saved kernels | $\Phi_{\text{cells}}\Phi_{\text{cells}}^\top$ on the bank cells only |
+
+No $n\times n$ matrix is formed in the sweep: memory $O(nR)$, time $O(nR^2)$. The
+distributions are exactly those of `VelocityRunner` with the torus engine; only the
+linear algebra differs. Tests: the single paint equals the exact paint conditional
+(mean and covariance, against dense algebra); zero feature columns leave the joint
+draw unchanged and its mean equals the dense joint posterior mean; a run reaches
+production and resumes bit-identically with every dense path patched to raise.
+`FeatureOrbits` now takes the number of cells from the features instead of the
+harmonic PDE, so both targets can use it; the harmonic path is unchanged.
 
 ## Running
 
@@ -311,6 +337,19 @@ For `"engine": "torus"`, add `"features"` (an integer, e.g. 1200). The `method_s
 must declare `velocity_warp` (and `torus_features` for the torus engine) in place of
 `harmonic_warp`. Preflight with
 `python -m bsfm.method_status --recipe RECIPE.json --model velocity [--torus]`.
+
+For large tissues and GPUs, run the feature-space sweep instead. Same recipe with
+`"engine": "torus"`, plus `"numerical_backend": {"platform": "gpu"}` (or `"cpu"`), and
+`feature_device_backend` added to the declared experimental components:
+
+```bash
+python -m bsfm.velocity.feature --root ROOT --out OUT --rule RULE --seed 171 --recipe RECIPE.json
+python -m bsfm.method_status --recipe RECIPE.json --model velocity --torus --feature-backend
+```
+
+The platform is part of the run identity, so a run resumes on the platform it began on.
+Optional keys, as in the harmonic `FeatureRunner`: `joint_eta_tolerance` (1e-10) and
+`joint_eta_maximum_iterations` (500).
 HPC runs need a frozen spec and explicit authorization, as for every experiment.
 
 ## Status for review
@@ -321,10 +360,11 @@ HPC runs need a frozen spec and explicit authorization, as for every experiment.
 device algebra. An earlier copy built on `main` (`feature/velocity-warp`) is kept, but
 it has no feature-space sweep.
 
-**Not yet scalable to 15k cells (open, highest priority).** The torus engine makes the
-NUTS likelihood low-rank, but the Gibbs sweep around it still forms dense $n \times n$
-covariances (paint draws, joint paint, saved kernels). The integration branch's device
-algebra replaces exactly these; see the next commit.
+**Scalable to 15k cells, untested on a GPU (highest priority).** With
+`VelocityFeatureRunner` nothing in the sweep is $n 	imes n$. It has been run only on
+CPU, on small synthetic tissues (256 cells). It still needs GPU runs at 15,000 cells:
+time per sweep, memory, joint-paint iteration counts, and whether any
+`torus_accuracy_alert` appears at the chosen feature count.
 
 **Settled, with evidence:**
 - **Velocity warp:** true-energy penalty, isotropic bending prior, grid flow (fold-free,

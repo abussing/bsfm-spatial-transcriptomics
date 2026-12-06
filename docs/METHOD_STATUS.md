@@ -105,7 +105,8 @@ Example fragment for the original-prior harmonic CPU runner, with orbits off:
 ```
 
 An enabled orbit flag additionally requires `loading_paint_orbits`. Arm A requires
-`nugget_anchored_prior`; the device adapter requires `feature_device_backend`;
+`nugget_anchored_prior`; the device adapter (harmonic `FeatureRunner` or velocity
+`VelocityFeatureRunner`) requires `feature_device_backend`; the velocity torus engine requires `torus_features`;
 fixed smoothing requires `fixed_smoothing_diagnostic`. Flat controls omit
 `harmonic_warp`. Stale/unknown declarations and truthy non-boolean flags fail.
 The error lists missing and unused components. There is no blanket

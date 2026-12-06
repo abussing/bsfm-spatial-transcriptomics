@@ -53,8 +53,8 @@
     },
     "feature_device_backend": {
       "status": "experimental",
-      "scope": "Device adapter reusing canonical Fourier and Gaussian kernels; CPU/GPU feature or dense evaluation as explicitly configured.",
-      "correctness": "Integration commits 416a19e and 834b2e9; scoped CPU/GPU numerical, resource and restart evidence in docs/harmonic-factor.md on the integration branch.",
+      "scope": "Device adapter reusing canonical Fourier and Gaussian kernels; CPU/GPU feature or dense evaluation as explicitly configured. Also used by bsfm.velocity.feature.VelocityFeatureRunner on the velocity torus features (single paint, joint paint, orbits, bank-cell kernels).",
+      "correctness": "Integration commits 416a19e and 834b2e9; scoped CPU/GPU numerical, resource and restart evidence in docs/harmonic-factor.md on the integration branch. Velocity use: tests/test_velocity_feature.py (exact paint conditional, zero-column padding and joint posterior mean, no dense path, exact resume; CPU only).",
       "benefit": "Numerical equivalence/performance evidence does not validate the statistical recipe or experimental moves it executes."
     },
     "fixed_smoothing_diagnostic": {

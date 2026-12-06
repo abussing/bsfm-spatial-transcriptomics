@@ -111,7 +111,7 @@ class FeatureOrbits(GaussianOrbits):
     """Same orbit distributions, same RNG calls; implicit precision solves."""
     def __init__(self,targets,q,logn,alpha,phi,tau,sharing):
         self.phi,self.tau=np.asarray(phi),np.asarray(tau)
-        self.k=len(targets);self.n=len(targets[0].pde.s)
+        self.k=len(targets);self.n=int(targets[0].feature_geometry(q[0])[1].shape[0])
         self.sharing=np.broadcast_to(sharing,(self.k,)).copy()
         if self.phi.shape[1]!=self.k or self.tau.shape!=(self.k,) or np.any(self.phi<=0) or np.any(self.tau<=0):
             raise ValueError('Invalid orbit loading precisions')
