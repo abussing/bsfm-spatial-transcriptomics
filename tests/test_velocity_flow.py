@@ -130,7 +130,9 @@ def test_coarse_mesh_can_fold_where_the_flow_cannot():
 def test_leaving_the_grid_is_rejected_by_the_target():
     basis, s = load(); beta = np.zeros(2 * basis.q); beta[basis.n_penalized:basis.q] = 4.   # strong x-quadratic wind
     g = VelocityGeometry(s, basis, flow='grid', grid_spacing=1 / 30, grid_margin=.25)
-    assert g.geom(beta)['out_of_grid'] > 0
+    d = g.geom(beta)
+    assert d['out_of_grid'] > 0 and d['nonfinite'] == d['out_of_grid'] and d['flips'] == 0
+    assert np.isfinite(d['approx_error'])                         # taken over cells that stayed on the grid
     t = VelocityFactorTarget(g, genes=10, types=2, quad_sd=1.)
     n = len(s); t.set_context(np.ones(n), np.random.default_rng(0).normal(size=n), 0., np.log(.1))
     q = np.r_[-.4, RHO_MEAN, 0., 0., 0., np.zeros(t.dimension - 5)]

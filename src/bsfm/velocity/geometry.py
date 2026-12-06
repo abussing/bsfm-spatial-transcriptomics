@@ -250,7 +250,8 @@ class VelocityGeometry:
     def geom(self, beta, A=None):
         """Fold and accuracy diagnostics for one state.
 
-        flips / area ratios: triangle orientation and area change ('mesh'), or the determinant of
+        flips: cells (or triangles) whose finite Jacobian determinant is <= 0; nonfinite: cells whose
+        map is undefined (blowup, or off the grid). area ratios: triangle orientation and area change ('mesh'), or the determinant of
         the per-cell Jacobian of the discrete flow map ('cells', 'grid'). approx_error (mesh,
         grid): largest gap, over a fixed subset of cells, between this mode's cell positions and
         the exact flow with the same RK4 steps, in tissue units and (if A is given) in
@@ -263,8 +264,9 @@ class VelocityGeometry:
             ratio = np.linalg.det(J1) / np.linalg.det(J0)
         else:
             ratio = np.linalg.det(np.asarray(self._jacobians(beta, self._s)))
+            ratio[~np.isfinite(self.cells(beta)).all(1)] = np.nan       # undefined map (masked: zero Jacobian)
         finite = np.isfinite(ratio)
-        out = dict(flips=int(np.sum(~finite | (ratio <= 0))),
+        out = dict(flips=int(np.sum(finite & (ratio <= 0))), nonfinite=int(np.sum(~finite)),
                    min_area_ratio=float(ratio[finite].min()) if finite.any() else float('nan'),
                    max_area_ratio=float(ratio[finite].max()) if finite.any() else float('nan'),
                    mean_log_area=float(np.mean(np.log(np.maximum(ratio[finite], 1e-300)))) if finite.any() else float('nan'))
@@ -272,7 +274,9 @@ class VelocityGeometry:
             out['out_of_grid'] = int(np.sum(~np.isfinite(self.cells(beta)).all(1)))
         if self.mode != 'cells':
             gap = self.cells(beta)[self.check] - np.asarray(self._exact_check(beta))
-            out['approx_error'] = float(np.max(np.linalg.norm(gap, axis=1)))
+            ok = np.isfinite(gap).all(1)
+            out['approx_error'] = float(np.max(np.linalg.norm(gap[ok], axis=1))) if ok.any() else float('nan')
             if A is not None:
-                out['approx_error_corr'] = float(np.max(np.linalg.norm(SCALE * gap @ np.asarray(A).T, axis=1)))
+                out['approx_error_corr'] = (float(np.max(np.linalg.norm(SCALE * gap[ok] @ np.asarray(A).T, axis=1)))
+                                            if ok.any() else float('nan'))
         return out
