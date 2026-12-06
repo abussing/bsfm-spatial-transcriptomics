@@ -199,6 +199,7 @@ class VelocityGeometry:
         self._cells_vjp = jax.jit(lambda beta, ct: jax.vjp(self.positions, beta)[1](ct)[0])
         self.check = np.sort(np.random.default_rng(0).choice(len(self.s), min(check_cells, len(self.s)), replace=False))
         self._exact_check = jax.jit(lambda beta: self._flow(beta, self._s[self.check]))
+        self._fine_check = jax.jit(lambda beta: self._flow(beta, self._s[self.check], 2 * self.steps))
         self._jacobians = jax.jit(jax.vmap(jax.jacfwd(self._point_map, argnums=1), in_axes=(None, 0)))
 
     def velocity(self, beta, x):
@@ -255,7 +256,8 @@ class VelocityGeometry:
         the per-cell Jacobian of the discrete flow map ('cells', 'grid'). approx_error (mesh,
         grid): largest gap, over a fixed subset of cells, between this mode's cell positions and
         the exact flow with the same RK4 steps, in tissue units and (if A is given) in
-        correlation lengths of the warped space."""
+        correlation lengths of the warped space. rk_error: estimated RK4 step error of the exact
+        wind on the same subset (step halving), same units."""
         beta = jnp.asarray(beta)
         if self.mode == 'mesh':
             W = self.node_map(beta); v0 = self.nodes[self.tri]; v1 = W[self.tri]
@@ -272,6 +274,14 @@ class VelocityGeometry:
                    mean_log_area=float(np.mean(np.log(np.maximum(ratio[finite], 1e-300)))) if finite.any() else float('nan'))
         if self.mode == 'grid':
             out['out_of_grid'] = int(np.sum(~np.isfinite(self.cells(beta)).all(1)))
+        # RK4 step error of the exact wind on the check subset, by step halving (Richardson: the
+        # error of `steps` steps is ~16/15 of the difference from 2 * steps).
+        coarse, fine = np.asarray(self._exact_check(beta)), np.asarray(self._fine_check(beta))
+        rk = (coarse - fine) * 16 / 15; ok_rk = np.isfinite(rk).all(1)
+        out['rk_error'] = float(np.max(np.linalg.norm(rk[ok_rk], axis=1))) if ok_rk.any() else float('nan')
+        if A is not None:
+            out['rk_error_corr'] = (float(np.max(np.linalg.norm(SCALE * rk[ok_rk] @ np.asarray(A).T, axis=1)))
+                                    if ok_rk.any() else float('nan'))
         if self.mode != 'cells':
             gap = self.cells(beta)[self.check] - np.asarray(self._exact_check(beta))
             ok = np.isfinite(gap).all(1)

@@ -140,3 +140,11 @@ def test_leaving_the_grid_is_rejected_by_the_target():
     v, grad = t.value_gradient(q)
     assert v == -np.inf and np.all(grad == 0) and t.invalid == 1
 
+
+
+def test_rk_error_estimate_tracks_the_true_step_error():
+    basis, s = load(); beta = draw_beta(basis, 9, amp=3., quad=0.)
+    g = VelocityGeometry(s, basis, flow='cells', steps=4)
+    d = g.geom(beta)
+    truth = np.max(np.linalg.norm(g.flow(beta, s[g.check], 4) - g.flow(beta, s[g.check], 64), axis=1))
+    assert truth > 0 and .5 < d['rk_error'] / truth < 2

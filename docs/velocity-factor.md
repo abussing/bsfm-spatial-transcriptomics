@@ -136,6 +136,10 @@ Cost of cell positions, value + exact gradient (this machine, 2 cores):
 - Area-ratio range.
 - `approx_error_corr`: for `grid` and `mesh`, the largest gap to exact flow over a
   fixed subset of 256 cells, in correlation lengths.
+- `rk_error_corr`: estimated RK4 step error of the exact wind on the same subset (step
+  halving, Richardson factor 16/15). With the grid this accurate, RK4 is the larger
+  error. It was about $10^{-4}$ correlation lengths on the fitted fans with 4 steps,
+  and 0.03 at the ×2 warp, where 8 steps would bring it to 0.002.
 
 ## Smoothing: NUTS plus interweaving
 
