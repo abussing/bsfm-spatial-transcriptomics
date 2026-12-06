@@ -65,8 +65,8 @@
     },
     "velocity_warp": {
       "status": "experimental",
-      "scope": "Velocity-field (flow) warp: mgcv thin-plate m=3 velocity basis with constant/linear fields dropped and quadratic bending fields kept (own prior), RK4 flow of a mesh, bounded outer affine A carrying global scale/anisotropy, non-centered coefficients with sampled log smoothing and a centered interweaving step; a model change from the harmonic and historical GP/SPDE warps.",
-      "correctness": "tests/test_velocity_geometry.py, tests/test_velocity_target.py, tests/test_velocity_smoothing.py, tests/test_velocity_run.py (schedule to production, exact resume, basis identity); docs/velocity-factor.md.",
+      "scope": "Velocity-field (flow) warp: mgcv thin-plate m=3 velocity basis exported with the true bending energy (scale.penalty = FALSE), constant/linear fields dropped, quadratic bending fields kept as isotropic monomials with a rotation-invariant proper prior; one steady wind integrated by RK4, cells carried by a tabulated cubic-spline wind (grid), exact per-cell flow (cells) or mesh interpolation (mesh); bounded outer affine A carrying global scale/anisotropy; non-centered coefficients with sampled log smoothing and a centered interweaving step; a model change from the harmonic and historical GP/SPDE warps.",
+      "correctness": "tests/test_velocity_basis.py (design-invariant energy), tests/test_velocity_bending.py, tests/test_velocity_geometry.py, tests/test_velocity_flow.py (grid interpolation exactness, h^4 convergence, C2 continuity, agreement with exact flow, gradients, fold and off-grid diagnostics), tests/test_velocity_target.py, tests/test_velocity_smoothing.py, tests/test_velocity_run.py (schedule to production, exact resume per flow mode, basis identity); docs/velocity-factor.md.",
       "benefit": "Single-factor LAML research fits only (synthetic fan and swell/shrink scenarios); does not establish full factor-model recovery or sampler performance."
     },
     "torus_features": {

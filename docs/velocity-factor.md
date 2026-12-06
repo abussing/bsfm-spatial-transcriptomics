@@ -40,10 +40,32 @@ The thin-plate null space is split by degree:
   isotropic paint cannot see.
 - **Linear fields are dropped.** Their flow is a linear map, which $A$ already
   carries. Keeping both would create a ridge between them.
-- **Quadratic fields (the bending fields) are kept**, with their own proper prior
-  $\beta = 0.1\,u$. This matches fitted bending coefficients (about 0.05–0.13), and it
-  keeps quadratic flows, which blow up in finite time, finite over unit time on the
-  tissue.
+- **Quadratic fields (the bending fields) are kept**, with their own proper prior.
+  They carry no bending energy, so the thin-plate penalty says nothing about them.
+
+**Bending-field coordinates and prior.** mgcv's own null-space columns have an
+internal, design-dependent scaling (about $8.5x^2$ per unit coefficient on the
+1,600-cell research design, $9.0x^2$ on the 400-cell fixture), and their $x^2 : xy$ ratio
+is not the one rotation invariance needs. The bending fields are therefore written as
+the monomials $(x^2,\ \sqrt2\,xy,\ y^2)$ about mgcv's centre, which span the same space.
+These are the Frobenius coordinates $(M_{11}, \sqrt2 M_{12}, M_{22})$ of the quadratic
+form $x^\top M x$, so an iid normal prior on them is the isotropic Gaussian on symmetric
+matrices. That prior is rotation invariant (a rotated frame acts orthogonally on the
+coordinates, for each component and across components) and means the same on every
+tissue.
+
+Quadratic winds blow up in finite time, so the width is chosen so that prior draws
+are defined warps of tissue scale. With the penalized part at $\rho_0$ (400 prior
+draws, exact flow, tissue normalized to unit longest side):
+
+| Bending sd | Prior draws that blow up | Largest cell displacement, median / 99% |
+|---|---|---|
+| 0.25 (default) | 0% | 0.25 / 0.69 tissue widths |
+| 0.50 | 1.7% | 0.64 / 4.7 |
+| 0.83 (the earlier mgcv-unit setting, "0.1") | 24% | 1.27 / 7.7 |
+
+Research fits had bending coordinates of RMS 0.43 (largest 1.07); the data can pull
+coefficients that far, at a prior cost.
 
 Penalized modes are diagonalized by the thin-plate penalty (eigenvalues $p_j$) and
 non-centered:
@@ -55,14 +77,65 @@ $$
 
 The NUTS position is
 $q = [\log v_s,\ \rho,\ \text{3 affine coordinates},\ u\ (2 \times \text{columns})]$.
-The flow is RK4 (4 steps) on a regular mesh over the cells' bounding box, and cells
-are read off by fixed barycentric weights. The flow of a smooth field is a
-diffeomorphism, and the piecewise-linear mesh map is fold-checked for every saved
-state.
+A state whose flow is non-finite (blowup, or a path leaving the wind grid), or whose
+covariance fails Cholesky, has zero density. The target returns $-\infty$, NUTS
+records a divergence, and the count is logged as `invalid_states`.
 
-A state whose flow is non-finite, or whose covariance fails Cholesky, has zero
-density. The target returns $-\infty$, NUTS records a divergence, and the count is
-logged as `invalid_states`.
+## Moving the cells: flow modes
+
+The warp is one steady wind blown for unit time, computed fresh from the original
+tissue at every likelihood evaluation, integrated by RK4 (`steps`, default 4). The
+modes differ only in how cells are carried; gradients are exact in all of them
+(hand-derived likelihood gradient, JAX reverse mode through the flow).
+
+- **`grid` (recommended).** The wind is steady, so it is tabulated once per evaluation
+  on a large fixed grid, and every cell follows it by cubic B-spline interpolation. The
+  table is a fixed linear map of the coefficients, $C = M\beta$. Here $M$ is the
+  thin-plate basis at the grid nodes, with the B-spline prefilter folded in, built once
+  per run. Each lookup touches 16 grid values.
+  - **Smoothness:** the interpolated wind is $C^2$ in $x$, so paths crossing grid
+    cells cause no gradient jumps.
+  - **No folds:** cells still follow a smooth wind, so the warp is fold-free whatever
+    the interpolation error.
+  - **Grid edge:** a path whose stencil leaves the grid makes the state undefined
+    (rejected). `grid_margin` sets how far past the tissue the grid extends.
+- **`cells`.** Every cell follows the exact thin-plate wind. Exact up to RK4, but each
+  wind lookup costs one radial evaluation per knot, at every cell and RK stage.
+- **`mesh`.** The flow is integrated for the nodes of a regular mesh over the cells'
+  bounding box, and cells are read off by fixed barycentric weights. The map is
+  piecewise linear: fold-checked by triangle orientation, exact for locally affine
+  warps, inaccurate where the warp bends within one triangle.
+
+Accuracy against exact flow with the same RK4 steps, on the research fan fits
+(1,600 cells, $k = 40$), in correlation lengths of the warped space (max / median):
+
+| Warp | Mesh 21×21 | Mesh 41×41 | Grid, spacing 1/60, margin 1.5 |
+|---|---|---|---|
+| Fan 1.0 (fitted) | 0.019 / 0.004 | 0.0027 / 0.001 | $1.2\times10^{-9}$ / $3\times10^{-10}$ |
+| Fan 1.4 (fitted) | 0.035 / 0.006 | 0.0051 / 0.002 | $2.5\times10^{-9}$ / $4\times10^{-10}$ |
+| Fan 1.4, coefficients ×2 | 0.40 / 0.009 | 0.10 / 0.003 | $4.6\times10^{-9}$ |
+
+At ×2 the exact flow carries a cell 1.01 tissue widths beyond the tissue, so a grid
+margin of 1.0 rejects that state; 1.25 or more reproduces it. Grid spacings from 1/30
+to 1/120 all give errors below $10^{-7}$; spacing changes only the size of $M$, not the
+lookup cost.
+
+Cost of cell positions, value + exact gradient (this machine, 2 cores):
+
+| | 1,600 cells | 15,000 cells |
+|---|---|---|
+| `cells` | 0.05 + 0.25 s | 0.59 + 2.86 s |
+| `mesh` 21×21 | 0.017 + 0.074 s | 0.017 + 0.076 s |
+| `grid` 1/60, margin 1.5 | 0.003 + 0.019 s | 0.015 + 0.126 s |
+
+**Diagnostics** (`velocity_geometry` event, every saved state):
+- `flips`: cells (or triangles) whose finite Jacobian determinant is $\le 0$. For
+  `grid` and `cells` this is the per-cell Jacobian of the discrete flow map.
+- `nonfinite`: cells whose map is undefined.
+- `out_of_grid`: cells that left the grid (`grid` only).
+- Area-ratio range.
+- `approx_error_corr`: for `grid` and `mesh`, the largest gap to exact flow over a
+  fixed subset of 256 cells, in correlation lengths.
 
 ## Smoothing: NUTS plus interweaving
 
@@ -154,9 +227,12 @@ The recipe is the harmonic recipe plus a `velocity` block, with every key requir
 
 ```json
 "velocity": {"basis": "ROOT_BASIS", "engine": "dense", "rho_mean": 0.39, "rho_sd": 2.5,
-             "quad_sd": 0.1, "mesh_n": 21, "steps": 4, "interweave": true}
+             "quad_sd": 0.25, "steps": 4, "interweave": true,
+             "flow": "grid", "grid_spacing": 0.0167, "grid_margin": 1.5}
 ```
 
+For `"flow": "mesh"` replace the grid keys with `"mesh_n"`; `"flow": "cells"` takes no
+extra keys. Keys belonging to another mode are refused.
 For `"engine": "torus"`, add `"reach"` (e.g. 4.5) and `"torus_margin"` (e.g. 1.2). The `method_selection`
 must declare `velocity_warp` (and `torus_features` for the torus engine) in place of
 `harmonic_warp`. Preflight with
@@ -167,10 +243,15 @@ HPC runs need a frozen spec and explicit authorization, as for every experiment.
 
 - **Numerical checks:**
   - The basis reproduces mgcv's PredictMat to about $10^{-12}$.
-  - Flow VJPs and target gradients match finite differences.
+  - The bending energy of a fixed function agrees to 5% across designs (mgcv's
+    default scaling differs by more than 2×); old scaled bases are refused.
+  - The tabulated wind is exact at grid nodes, matches scipy's cubic B-spline
+    evaluation, converges like $h^4$, and has continuous first and second derivatives
+    across grid lines.
+  - Flow VJPs, the Jacobian diagnostic and target gradients match finite differences.
   - Torus values and gradients match dense with the low-rank path active.
   - The interweaving step preserves the prior.
-  - An interrupted run resumes bit-identically.
+  - Interrupted runs resume bit-identically (grid and mesh flows).
 - **Smoke runs** on a 400-cell, four-factor synthetic root generated from harmonic
   warps (`bsfm.harmonic.prepare`, so this is misspecified for the velocity model):
   - Dense: provisional warmup through production, with no folds and no production
@@ -184,7 +265,8 @@ HPC runs need a frozen spec and explicit authorization, as for every experiment.
   - Swell/shrink bubbles: located with the correct sign; amplitude about 0.6 of
     truth, a smoothing bias on a flat likelihood plateau.
   - Null: no spurious warps at $k = 40$ or $80$.
-- **Single-factor NUTS on the research fan data** (1,600 cells, one realization,
+- **Single-factor NUTS on the research fan data, under the earlier priors** (mgcv-scaled
+  $\lambda$, bending sd effectively 0.83, triangle mesh; 1,600 cells, one realization,
   pseudo-observations fixed, research inputs outside this repository): repo target,
   PyMC NUTS (depth cap 6), nugget slice and interweaving, started from the affine-only
   fit (RFrob 0.432). The torus engine fell back to dense, because the fan needs more
