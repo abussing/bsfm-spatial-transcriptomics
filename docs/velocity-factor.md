@@ -117,8 +117,11 @@ Accuracy against exact flow with the same RK4 steps, on the research fan fits
 
 At ×2 the exact flow carries a cell 1.01 tissue widths beyond the tissue, so a grid
 margin of 1.0 rejects that state; 1.25 or more reproduces it. Grid spacings from 1/30
-to 1/120 all give errors below $10^{-7}$; spacing changes only the size of $M$, not the
-lookup cost.
+to 1/120 all give errors below $10^{-7}$ (1/30: $3.6\times10^{-8}$ on fan 1.4,
+$6.9\times10^{-8}$ at ×2). Spacing does not change the lookup cost, but it sets the size
+of the table $M\beta$, which is formed (and transposed in the adjoint) at every
+evaluation and dominates the cost at small $n$. The default is therefore spacing 1/30
+with margin 1.5.
 
 Cost of cell positions, value + exact gradient (this machine, 2 cores):
 
@@ -127,6 +130,23 @@ Cost of cell positions, value + exact gradient (this machine, 2 cores):
 | `cells` | 0.05 + 0.25 s | 0.59 + 2.86 s |
 | `mesh` 21×21 | 0.017 + 0.074 s | 0.017 + 0.076 s |
 | `grid` 1/60, margin 1.5 | 0.003 + 0.019 s | 0.015 + 0.126 s |
+
+**Where a gradient's time goes** (one target value and gradient, this machine, 1 core;
+JAX call overhead 0.004 ms and PyMC's per-gradient bookkeeping 0.03 ms are negligible):
+
+| | 100 cells | 400 cells | 1,600 cells |
+|---|---|---|---|
+| Full gradient, dense engine | 2.9 ms | 13.8 ms | 192 ms |
+| Dominant pieces | flow table and adjoint | inverse, flow adjoint | inverse of $V$ (LAPACK `potri`), Cholesky |
+
+The dense inverse uses `potri`, half the time of solving against the identity, and
+the grid defaults to spacing 1/30. Together these gave 1.8× at 100 cells and 1.6× at
+1,600, and nothing measurable at 400.
+
+With the torus engine at 15,000 cells, the Woodbury step (forming $\Phi^\top\Phi$ and
+back-propagating through it, $O(nR^2)$) is 73–90% of the gradient: 1.1 s at 797
+features, 5.5 s at 1,961 on this CPU. Features, flow and everything else together are
+about 10–25%.
 
 **Diagnostics** (`velocity_geometry` event, every saved state):
 - `flips`: cells (or triangles) whose finite Jacobian determinant is $\le 0$. For
@@ -274,7 +294,7 @@ The recipe is the harmonic recipe plus a `velocity` block, with every key requir
 "velocity": {"basis": "ROOT_BASIS", "engine": "dense",
              "rho_prior": {"type": "pc", "floor": -3, "floor_probability": 0.01},
              "quad_sd": 0.25, "steps": 4, "interweave": true,
-             "flow": "grid", "grid_spacing": 0.0167, "grid_margin": 1.5}
+             "flow": "grid", "grid_spacing": 0.0333, "grid_margin": 1.5}
 ```
 
 For `"flow": "mesh"` replace the grid keys with `"mesh_n"`; `"flow": "cells"` takes no

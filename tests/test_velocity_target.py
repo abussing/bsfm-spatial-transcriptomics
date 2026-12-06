@@ -85,3 +85,12 @@ if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
             fn(); print('PASS', name)
+
+
+def test_cholesky_inverse_matches_the_explicit_inverse():
+    from scipy.linalg import cho_factor
+    from bsfm.velocity.target import cholesky_inverse
+    rng = np.random.default_rng(5); X = rng.normal(size=(60, 60)); V = X @ X.T / 60 + np.eye(60)
+    inv = cholesky_inverse(cho_factor(V, lower=True)[0])
+    np.testing.assert_allclose(inv, np.linalg.inv(V), atol=1e-12)
+    np.testing.assert_array_equal(inv, inv.T)

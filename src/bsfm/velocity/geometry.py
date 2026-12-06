@@ -173,7 +173,7 @@ class WindGrid:
 class VelocityGeometry:
     """Cells s -> warped coordinates z for coefficient vector beta (2*q) and affine A."""
 
-    def __init__(self, s, basis, flow='mesh', steps=4, mesh_n=21, grid_spacing=1 / 60, grid_margin=1.,
+    def __init__(self, s, basis, flow='mesh', steps=4, mesh_n=21, grid_spacing=1 / 30, grid_margin=1.5,
                  margin=1e-9, check_cells=256):
         self.s = np.asarray(s, float)
         self.basis = basis

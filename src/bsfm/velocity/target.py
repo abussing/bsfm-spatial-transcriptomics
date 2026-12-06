@@ -15,6 +15,7 @@ Kernel: unit-range squared exponential on z = SCALE * A * phi(s); engine 'dense'
 import time
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve
+from scipy.linalg.lapack import dpotri
 from scipy.special import expit
 from scipy.spatial.distance import cdist
 from ..sampler.contracts import MU_LOG_ALPHA, VAR_LOG_ALPHA
@@ -40,6 +41,16 @@ QUAD_SD = 0.25
 # (m = 3, 1,600 cells) selected log10(lambda) = 2, 2.5, 3 and 5 (grid edge) on mgcv's default-scaled
 # penalty; that design's recorded factor 2161.5 converts them to -1.33 ... 1.67; centre 10^0.17.
 RHO_MEAN = 0.17 * np.log(10.)
+
+
+def cholesky_inverse(lower):
+    """V^{-1} from V's lower Cholesky factor via LAPACK potri: same matrix as solving against the
+    identity, about half the time (1,600 cells: 93 ms instead of 186 ms)."""
+    inverse, info = dpotri(lower, lower=1)
+    if info != 0:
+        raise np.linalg.LinAlgError(f'potri failed (info {info})')
+    inverse = np.tril(inverse)
+    return inverse + np.tril(inverse, -1).T
 
 
 class VelocityFactorTarget:
@@ -225,7 +236,7 @@ class VelocityFactorTarget:
         if not gradient:
             self.seconds += time.perf_counter() - started
             return value
-        inverse = cho_solve(cf, np.eye(len(z)), check_finite=False)
+        inverse = cholesky_inverse(cf[0])
         M = .5 * (np.outer(b, b) - inverse)
         gp[0] += vs * np.sum(M * R)
         gn += vn * np.trace(M)
