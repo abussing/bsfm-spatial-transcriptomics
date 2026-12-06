@@ -24,7 +24,14 @@ import jax
 import jax.numpy as jnp
 
 WIDTHS = np.array([1.5, 2.5, 1.5])
-QUAD_SD = 0.1
+# Prior sd of the bending (quadratic) fields in isotropic units: coefficients of (x^2, sqrt2 xy, y^2)
+# about the tissue centre, coordinates normalized so the longest side is 1. Quadratic winds blow up
+# in finite time, so the width is chosen so prior draws are defined warps of tissue scale. With the
+# penalized part at RHO_MEAN (k16 fixture, 400 prior draws, exact flow): sd 0.25 -> 0% blowups,
+# largest cell displacement median 0.25 / 99% 0.69 tissue widths; sd 0.5 -> 1.7% blowups, median
+# 0.64; the earlier mgcv-unit setting (0.1, i.e. ~0.83 here) -> 24% blowups. Research fits had
+# bending coordinates of RMS 0.43 (largest 1.07), reachable when the data demand them.
+QUAD_SD = 0.25
 
 
 # Default centre of the rho = log(lambda) prior, in true thin-plate bending-energy units

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bsfm.velocity.run import VelocityRunner, velocity_settings
-from bsfm.velocity.target import RHO_MEAN
+from bsfm.velocity.target import RHO_MEAN, QUAD_SD
 
 ROOT = Path(__file__).resolve().parents[1]
 RULE = ROOT / 'docs/holdouts/s10-grid-20261103/L14_ell14.json'
@@ -16,7 +16,7 @@ STATE = ['loading', 'eta', 'alpha', 'zeta', 'sigma2', 'phi', 'delta', 'tau', 'q'
 
 
 def block(basis, engine='dense'):
-    v = dict(basis=str(basis), engine=engine, rho_mean=float(RHO_MEAN), rho_sd=2.5, quad_sd=.1,
+    v = dict(basis=str(basis), engine=engine, rho_mean=float(RHO_MEAN), rho_sd=2.5, quad_sd=QUAD_SD,
              mesh_n=11, steps=4, interweave=True)
     if engine == 'torus':
         v.update(reach=4.5, torus_margin=1.2)

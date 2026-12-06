@@ -9,6 +9,11 @@ Basis handling (thin plate of order m, here m = 3):
     DROPPED (translation is invisible to an isotropic kernel; linear maps are carried by A),
     quadratic fields (m = 3) are KEPT as the last columns (they are the bending fields);
     they carry no thin-plate penalty and receive their own proper prior in the target.
+    They are re-expressed as the monomials (x^2, sqrt2 xy, y^2) about mgcv's centre, replacing
+    mgcv's null-space columns (same span), whose scaling is internal and design-dependent. In
+    these coordinates an iid normal prior is the isotropic Gaussian on symmetric matrices
+    (x' M x with Frobenius coordinates (M11, sqrt2 M12, M22)), so the prior on quadratic velocity
+    fields is rotation invariant and its scale means the same on every tissue.
 Evaluation reproduces mgcv's PredictMat (validated in tests); the radial function for
 d = 2 is  eta(r) = c_m r^(2m-2) log r.
 
@@ -63,7 +68,14 @@ class ThinPlateBasis:
         quad = [j for j in range(len(nc)) if np.all(np.abs(poly[degree < 2, j]) < 1e-8)]
         if len(quad) != (3 if self.m == 3 else 0):
             raise ValueError(f'Unexpected null-space structure for m={self.m}: {len(quad)} quadratic columns')
-        self.modes = np.c_[self.UZ[:, pc] @ V, self.UZ[:, nc[quad]]]
+        modes_quad = np.zeros((self.UZ.shape[0], len(quad)))
+        if len(quad):
+            rows = [int(np.flatnonzero((self.powers == p).all(1))[0]) for p in ([2, 0], [1, 1], [0, 2])]
+            if abs(np.linalg.det(poly[np.ix_(rows, quad)])) < 1e-8:
+                raise ValueError('mgcv quadratic null columns do not span the quadratic fields')
+            for col, (row, weight) in enumerate(zip(rows, (1., np.sqrt(2.), 1.))):
+                modes_quad[nk + row, col] = weight
+        self.modes = np.c_[self.UZ[:, pc] @ V, modes_quad]
         self.penalty = dd                              # thin-plate penalty of each penalized mode
         self.n_penalized = len(pc)
         self.n_quadratic = len(quad)
