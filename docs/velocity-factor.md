@@ -97,24 +97,41 @@ Rue, 2014) would make $\rho_0$ portable across designs; it is not implemented.
   - **Box:** follows the warped tissue (soft-max extent, 10% margin, a pad of 4
     correlation lengths), so wrap-around images stay at least 4 correlation lengths
     away.
-  - **Index set:** a fixed elliptical index set, sized at a reference state. $A$
-    enters only the spectral weights.
+  - **Index set:** a fixed half disc of integer frequencies. $A$ enters only the
+    spectral weights.
   - **Accuracy:** the remaining error is frequency truncation, certified per state
-    by `reach`.
+    by `reach` (the SE spectral mass beyond radius $r$ is $e^{-r^2/2}$: about
+    $4\times10^{-5}$ at 4.5 and 0.2% at 3.5).
   - **Factorization:** Woodbury when features < cells, otherwise $n \times n$.
-  - **Dense fallback:** if a reference needs at least as many features as cells,
-    that factor uses the exact dense kernel until its next reference (certificates
-    report `exact_dense`). The index-set size is computed in closed form before
-    anything is allocated.
+  - **Dense fallback:** if the index set would need at least as many features as
+    cells, that factor uses the exact dense kernel (certificates report
+    `exact_dense`). The size is computed in closed form before anything is
+    allocated.
 
-The index set is part of the target. It is fixed at the initial state and re-taken
-only when a warmup stage rebuilds that factor's kernel (final adaptation or rewarm).
-References are stored in the chain state, so resume rebuilds identical targets.
-Because $A$ keeps moving after a reference is taken, a retained state whose
-certified reach falls below `reach_floor` triggers the ordinary rewarm of that
-factor. The epoch containing the under-resolved state is abandoned. The smoke
-recipe builds at reach 5.0 with a floor of 3.5; the SE spectral mass beyond radius
-$r$ is $e^{-r^2/2}$, about 0.2% at 3.5.
+**Sizing the index set is a warmup decision, like the NUTS metric.** A fixed feature
+set can be accurate only up to a bounded extent of the warped tissue, because the
+count needed grows like
+
+$$
+R \approx \pi\left(\frac{\text{reach}\cdot P_{\max}\,\sigma_{\max}(A)}{2\pi}\right)^2,
+$$
+
+where $P_{\max}\sigma_{\max}(A)$ is the box size in correlation lengths. No fixed
+$R$ can certify accuracy for arbitrary dilation, so the set is sized once:
+
+1. During provisional warmup the set is sized at the initial state, and each
+   factor's extent $P_{\max}\sigma_{\max}(A)$ is recorded after every transition.
+2. When provisional warmup ends, each factor's radius is set to cover the largest
+   extent seen in the second half of its warmup, times `torus_margin`, at the
+   requested `reach` (`torus_sized` event).
+3. It is then frozen for settling, final adaptation, production and any rewarm, and
+   stored in the chain state, so resume rebuilds the same target.
+
+If production later goes beyond the covered extent, accuracy degrades smoothly: the
+kernel becomes a slightly band-limited SE, which is still a valid smooth density. The
+per-state reach certificate reports this, and nothing in the chain reacts to it. A
+substantial shortfall means the frozen spec's margin was too small for that
+posterior, which is something to report and resize in a new run.
 
 ## Running
 
@@ -133,7 +150,7 @@ The recipe is the harmonic recipe plus a `velocity` block, with every key requir
              "quad_sd": 0.1, "mesh_n": 21, "steps": 4, "interweave": true}
 ```
 
-For `"engine": "torus"`, add `"reach"` and `"reach_floor"`. The `method_selection`
+For `"engine": "torus"`, add `"reach"` (e.g. 4.5) and `"torus_margin"` (e.g. 1.2). The `method_selection`
 must declare `velocity_warp` (and `torus_features` for the torus engine) in place of
 `harmonic_warp`. Preflight with
 `python -m bsfm.method_status --recipe RECIPE.json --model velocity [--torus]`.
@@ -151,8 +168,10 @@ HPC runs need a frozen spec and explicit authorization, as for every experiment.
   warps (`bsfm.harmonic.prepare`, so this is misspecified for the velocity model):
   - Dense: provisional warmup through production, with no folds and no production
     divergences, at about 1 s per transition.
-  - Torus with reach 5.0: 12 retained draws, reach at least 4.3, coverage at least
-    6.3, mean acceptance 0.87, no divergences.
+  - Torus (an earlier sizing policy, built at reach 5.0): 12 retained draws, reach
+    at least 4.3, coverage at least 6.3, mean acceptance 0.87, no divergences. At 400
+    cells this design needs more features than cells, so under the current policy
+    those factors use the dense kernel; the torus pays off only on larger tissues.
 - **Single-factor research fits (LAML, outside this repository):**
   - Fan: relative Frobenius covariance error 0.096 (stationary fit 0.594).
   - Swell/shrink bubbles: located with the correct sign; amplitude about 0.6 of

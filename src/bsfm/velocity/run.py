@@ -10,17 +10,18 @@ Recipe block (all keys required, so the frozen spec states every modelling choic
 
     "velocity": {"basis": DIR, "engine": "dense" | "torus", "rho_mean": float, "rho_sd": float,
                  "quad_sd": float, "mesh_n": int, "steps": int, "interweave": bool,
-                 "reach": float, "reach_floor": float  (torus only)}
+                 "reach": float, "torus_margin": float  (torus only)}
 
-Torus engine: the frequency index set of each factor is fixed at a reference state and is part
-of the target. The reference is the initial state, and is re-taken once at the start of every
-warmup stage that rebuilds that factor's kernel (final adaptation, rewarm), i.e. only before
-draws are retained. References are stored in the chain state, so resume rebuilds identical
-targets. Per-state coverage/reach certificates are logged with every saved state. Because the
-affine A keeps moving after the reference is taken, a retained state whose certified reach falls
-below reach_floor triggers the ordinary rewarm of that factor (new epoch, retained count reset),
-which re-takes its reference; the epoch containing the under-resolved state is abandoned, as for
-any rewarm, so analysed draws come from an epoch in which every retained state passed the floor.
+Torus engine: a fixed feature set is accurate only up to a bounded extent of the warped tissue
+in correlation lengths (features grow like (reach * extent / 2 pi)^2). Like the NUTS metric, the
+index set is therefore a warmup decision: during provisional warmup the set is sized at the
+initial state, the extent each factor explores is recorded, and when provisional warmup ends
+each factor's radius is set to cover the largest extent seen in the second half of its warmup,
+times torus_margin, at the requested reach. It is then frozen for the rest of the run (settling,
+final adaptation, production, rewarms) and stored in the chain state, so resume rebuilds the same
+target. If production later exceeds that extent, accuracy degrades smoothly (the kernel becomes
+a band-limited SE, still a valid smooth density); the per-state reach certificate logged with
+every saved state reports it. Nothing in the chain reacts to it.
 """
 import argparse
 import hashlib
@@ -42,7 +43,7 @@ def velocity_settings(recipe):
     v = recipe.get('velocity')
     if not isinstance(v, dict):
         raise ValueError('Velocity recipe requires a "velocity" block; see bsfm.velocity.run')
-    need = KEYS | ({'reach', 'reach_floor'} if v.get('engine') == 'torus' else set())
+    need = KEYS | ({'reach', 'torus_margin'} if v.get('engine') == 'torus' else set())
     if set(v) != need:
         raise ValueError('velocity block keys must be exactly ' + ', '.join(sorted(need))
                          + '; missing=' + str(sorted(need - set(v))) + ' unused=' + str(sorted(set(v) - need)))
@@ -52,8 +53,8 @@ def velocity_settings(recipe):
         raise ValueError('velocity interweave must be a JSON boolean')
     if not (v['rho_sd'] > 0 and v['quad_sd'] > 0 and int(v['mesh_n']) >= 3 and int(v['steps']) >= 1):
         raise ValueError('velocity rho_sd, quad_sd must be positive; mesh_n >= 3; steps >= 1')
-    if v['engine'] == 'torus' and not 0 < v['reach_floor'] < v['reach']:
-        raise ValueError('torus reach_floor must be positive and below reach')
+    if v['engine'] == 'torus' and not (v['reach'] > 0 and v['torus_margin'] >= 1):
+        raise ValueError('torus reach must be positive and torus_margin >= 1')
     return v
 
 
@@ -94,25 +95,39 @@ class VelocityRunner(Runner):
 
     def after_state_ready(self):
         s = self.state
-        self.certified_reach = [None] * self.k
         if 'velocity_reference' not in s:
             s['velocity_reference'] = [np.asarray(q, float).copy() for q in s['q']]
             s['velocity_invalid'] = [0] * self.k
+            s['torus_extent'] = [[] for _ in range(self.k)]
+            s['torus_radius'] = None
             self.emit('velocity_prior', **self.prior_summary())
         if self.velocity['engine'] == 'torus':
             for j, t in enumerate(self.targets):
-                t.prepare_torus(s['velocity_reference'][j], reach=self.velocity['reach'])
+                if s['torus_radius'] is None:
+                    t.prepare_torus(s['velocity_reference'][j], reach=self.velocity['reach'])
+                else:
+                    t.use_radius(s['torus_radius'][j])
 
-    def ensure_kernel(self, j, tune):
-        s = self.state
-        if (self.kernels[j] is None and self.velocity['engine'] == 'torus'
-                and s['stage'] in ('final_adapt', 'rewarm')):
-            s['velocity_reference'][j] = np.asarray(s['q'][j], float).copy()
-            self.targets[j].prepare_torus(s['velocity_reference'][j], reach=self.velocity['reach'])
-            self.emit('torus_reference', factor=j, stage=s['stage'], epoch=s['epoch'],
-                      frequencies=0 if self.targets[j].idx is None else int(len(self.targets[j].idx)),
-                      certificates=self.targets[j].torus_certificates(s['q'][j]))
-        super().ensure_kernel(j, tune)
+    def warm_step(self):
+        s = self.state; stage, j = s['stage'], s['factor']
+        super().warm_step()
+        if self.velocity['engine'] != 'torus' or stage != 'provisional':
+            return
+        s['torus_extent'][j].append(self.targets[j].extent_scale(s['q'][j]))
+        if s['stage'] != 'provisional':
+            self.size_torus()
+
+    def size_torus(self):
+        """End of provisional warmup: fix every factor's index set for the rest of the run."""
+        s = self.state; v = self.velocity; s['torus_radius'] = []
+        for j, t in enumerate(self.targets):
+            seen = np.asarray(s['torus_extent'][j], float); late = seen[len(seen) // 2:]
+            extent = float(np.max(late)) * v['torus_margin'] if np.isfinite(late).all() else float('inf')
+            radius = int(np.ceil(v['reach'] * extent / (2 * np.pi))) if np.isfinite(extent) else None
+            t.use_radius(radius); s['torus_radius'].append(radius)
+            self.emit('torus_sized', factor=j, radius=radius, frequencies=0 if t.idx is None else int(len(t.idx)),
+                      exact_dense=not t.torus_active, covered_extent=extent,
+                      warmup_extent=dict(first=float(seen[0]), late_min=float(np.min(late)), late_max=float(np.max(late))))
 
     def fold_report(self, j, target, q, aux):
         beta = aux[0]
@@ -120,24 +135,9 @@ class VelocityRunner(Runner):
         report = dict(flips=g['flips'], min_det=g['min_area_ratio'])
         if self.velocity['engine'] == 'torus':
             report['torus'] = target.torus_certificates(q)
-            self.certified_reach[j] = report['torus']['reach']
         self.emit('velocity_geometry', factor=j, sweep=self.state['sweeps'], **g,
                   **({'torus': report['torus']} if 'torus' in report else {}))
         return report
-
-    def sweep(self):
-        s = self.state
-        retained = s['stage'] == 'production'
-        super().sweep()
-        if not (retained and s['stage'] == 'production' and self.velocity['engine'] == 'torus'):
-            return
-        low = [j for j, r in enumerate(self.certified_reach) if r is not None and r < self.velocity['reach_floor']]
-        if low:
-            j = low[0]; s['rewarms'] += 1; s['epoch'] += 1; s['retained'] = 0
-            s['stage'] = 'rewarm'; s['factor'] = j; s['adapt_done'] = 0; self.kernels[j] = None
-            self.emit('rewarm_trigger', factor=j, candidates=low, sweep=s['sweeps'], epoch=s['epoch'],
-                      reason='torus_reach_below_floor', reach=self.certified_reach[j])
-        self.certified_reach = [None] * self.k
 
     # ---- one extra exact Gibbs move ----------------------------------------------------
     def transition(self, j):

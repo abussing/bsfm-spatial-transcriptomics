@@ -67,22 +67,32 @@ class VelocityFactorTarget:
         return np.array([[np.exp(a), 0.], [c, np.exp(d)]])
 
     # ---- torus engine -----------------------------------------------------------------
-    def prepare_torus(self, q_reference, reach=_torus.REACH):
-        """Fix the torus index set at a reference state (e.g. the initial / LAML state).
+    def extent_scale(self, q):
+        """Box size in correlation lengths at state q (what the index-set radius must cover)."""
+        beta, _, _ = self.coefficients(q)
+        wz, A = SCALE * self.g.cells(beta), self.affine(q)
+        if not (np.isfinite(wz).all() and np.isfinite(A).all()):
+            return float('inf')
+        return _torus.extent_scale(wz, A)
 
-        If the reference needs at least as many features as there are cells, the low-rank form
-        has no advantage over the exact n x n kernel, so this factor uses the dense engine
-        (`self.torus_active` is False) until the next reference is taken."""
-        beta, _, _ = self.coefficients(q_reference)
-        wz0 = SCALE * self.g.cells(beta)
-        A0 = self.affine(q_reference)
+    def prepare_torus(self, q_reference, reach=_torus.REACH):
+        """Index set sized for `reach` at one reference state (initial state, tests)."""
+        scale = self.extent_scale(q_reference)
+        self.use_radius(int(np.ceil(reach * scale / (2 * np.pi))) if np.isfinite(scale) else None)
+
+    def use_radius(self, radius):
+        """Fix the torus index set to the half disc of the given lattice radius.
+
+        If that needs at least as many features as there are cells, the low-rank form has no
+        advantage over the exact n x n kernel, so this factor uses the dense engine
+        (`self.torus_active` is False). The size is known before anything is allocated."""
         self.geometry_key = None
-        radius = _torus.lattice_radius(wz0, A0, reach) if np.isfinite(wz0).all() and np.isfinite(A0).all() else np.inf
-        if not np.isfinite(radius) or _torus.feature_count(radius) >= len(wz0):
+        self.radius = radius
+        if radius is None or _torus.feature_count(radius) >= len(self.g.s):
             self.torus_active = False; self.idx = None
             return
         self.torus_active = True
-        self.idx = _torus.index_set(wz0, A0, reach)
+        self.idx = _torus.index_from_radius(int(radius))
         idx = jnp.asarray(self.idx); P, nodes, flow = self.g._P, self.g._nodes, self.g._flow
         mask = jnp.asarray(self.pen_mask); pvec = jnp.asarray(self.p); qc = self.q_coef
         widths = jnp.asarray(WIDTHS); quad_sd = self.quad_sd

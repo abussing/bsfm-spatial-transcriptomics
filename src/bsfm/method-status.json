@@ -71,8 +71,8 @@
     },
     "torus_features": {
       "status": "experimental",
-      "scope": "Torus Fourier-feature likelihood for the velocity warp: periodic box that follows the warped tissue with a 4 correlation-length pad, fixed elliptical index set re-taken only at warmup kernel rebuilds, affine A in the spectral weights, Woodbury (features < cells) or n x n Cholesky, exact dense kernel when a reference needs features >= cells; per-state coverage/reach certificates with a reach floor that triggers rewarming.",
-      "correctness": "tests/test_velocity_torus.py (Woodbury and n x n forms, torus vs dense values/gradients with the low-rank path active, dilation after fixing the index set, dense fallback), tests/test_velocity_run.py (reach-floor rewarm).",
+      "scope": "Torus Fourier-feature likelihood for the velocity warp: periodic box that follows the warped tissue with a 4 correlation-length pad; fixed half-disc index set sized once at the end of provisional warmup from the extent explored (times a margin) and frozen thereafter; affine A in the spectral weights; Woodbury (features < cells) or n x n Cholesky; exact dense kernel when the set would need features >= cells; per-state coverage/reach certificates reported, never acted on.",
+      "correctness": "tests/test_velocity_torus.py (Woodbury and n x n forms, torus vs dense values/gradients with the low-rank path active, dilation after fixing the index set, dense fallback), tests/test_velocity_run.py (warmup sizing, freeze through rewarm, exact resume).",
       "benefit": "Numerical approximation only; agreement with the dense engine does not validate the statistical recipe."
     }
   }

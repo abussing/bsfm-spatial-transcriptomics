@@ -18,7 +18,7 @@ def block(basis, engine='dense'):
     v = dict(basis=str(basis), engine=engine, rho_mean=float(np.log(10 ** 3.5)), rho_sd=2.5, quad_sd=.1,
              mesh_n=11, steps=4, interweave=True)
     if engine == 'torus':
-        v.update(reach=5.0, reach_floor=3.5)
+        v.update(reach=4.5, torus_margin=1.2)
     return v
 
 
@@ -56,7 +56,7 @@ def test_recipe_block_must_state_every_choice(tmp_path):
     v = block(tmp_path)
     assert velocity_settings(dict(velocity=v)) is v
     for bad in ({k: x for k, x in v.items() if k != 'rho_sd'}, dict(v, extra=1), dict(v, engine='lattice'),
-                dict(v, interweave=1), dict(v, engine='torus'), dict(block(tmp_path, 'torus'), reach_floor=6.)):
+                dict(v, interweave=1), dict(v, engine='torus'), dict(block(tmp_path, 'torus'), torus_margin=.9)):
         with pytest.raises(ValueError):
             velocity_settings(dict(velocity=bad))
     with pytest.raises(ValueError):
@@ -102,27 +102,33 @@ def test_interweaving_off_leaves_rho_to_nuts(prepared, tmp_path):
     assert moves and all(e['interweave_slice'] is None for e in moves)
 
 
-def test_torus_reach_below_floor_triggers_rewarm(prepared, tmp_path, monkeypatch):
+def test_torus_index_set_is_sized_in_warmup_then_frozen(prepared, tmp_path):
     root, basis = prepared
     r = recipe(basis, 'torus')
-    state = run(root, tmp_path / 't', r, 36)
-    assert state['state']['stage'] == 'production'
-    refs = [e for e in map(json.loads, (tmp_path / 't' / 'events.jsonl').open()) if e['event'] == 'torus_reference']
-    # 81 cells: references typically need more features than cells, so factors run the exact
-    # dense kernel (torus numerics are tested in test_velocity_torus); the guard logic is the same.
-    assert len(refs) == 4 and all(e['certificates'].get('exact_dense') or e['certificates']['reach'] >= 4.9 for e in refs)
+    a = run(root, tmp_path / 'a', r, 36)
+    run(root, tmp_path / 'b', r, 17); b = run(root, tmp_path / 'b', r, 19)
+    for key in STATE + ['torus_radius']:
+        np.testing.assert_array_equal(np.asarray(a['state'][key]), np.asarray(b['state'][key]), err_msg=key)
+    assert a['state']['stage'] == 'production'
+    events = [json.loads(line) for line in (tmp_path / 'a' / 'events.jsonl').open()]
+    sized = [i for i, e in enumerate(events) if e['event'] == 'torus_sized']
+    first_settle = min(i for i, e in enumerate(events) if e['event'] == 'transition' and e['stage'] == 'settle')
+    assert len(sized) == 4 and max(sized) < first_settle            # decided once, at the end of provisional warmup
+    radii = list(a['state']['torus_radius'])
+    for i in sized:
+        e = events[i]
+        assert e['covered_extent'] >= 1.2 * e['warmup_extent']['late_max'] - 1e-9
+    assert all(np.isfinite(e['torus']['reach']) or e['torus'].get('exact_dense')
+               for e in events if e['event'] == 'velocity_geometry')
+    # A rewarm re-adapts the kernel but never touches the index set.
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        runner = VelocityRunner(root, tmp_path / 't', RULE, 171, r)
-        original = type(runner.targets[2]).torus_certificates
-        def degraded(self, q, _target=runner.targets[2]):
-            cert = original(self, q)
-            return dict(cert, reach=1.0) if self is _target else cert
-        monkeypatch.setattr(type(runner.targets[2]), 'torus_certificates', degraded)
-        runner.sweep()
-    s = runner.state
-    assert s['stage'] == 'rewarm' and s['factor'] == 2 and s['epoch'] == 1 and s['retained'] == 0
-    assert runner.kernels[2] is None
+        runner = VelocityRunner(root, tmp_path / 'a', RULE, 171, r)
+        assert [t.radius for t in runner.targets] == radii
+        s = runner.state
+        s['stage'] = 'rewarm'; s['factor'] = 1; s['adapt_done'] = 0; s['epoch'] += 1; runner.kernels[1] = None
+        for _ in range(r['adaptation']):
+            runner.warm_step()
+    assert runner.state['stage'] == 'cooldown'
+    assert list(runner.state['torus_radius']) == radii and [t.radius for t in runner.targets] == radii
     runner.log.close()
-    trigger = [e for e in map(json.loads, (tmp_path / 't' / 'events.jsonl').open()) if e['event'] == 'rewarm_trigger']
-    assert trigger[-1]['reason'] == 'torus_reach_below_floor' and trigger[-1]['factor'] == 2

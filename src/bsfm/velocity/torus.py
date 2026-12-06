@@ -12,9 +12,11 @@ number of features never changes. Two properties keep the approximation clean wh
 
 So wrap-around images stay >= PAD correlation lengths away (error ~ exp(-PAD^2/2)), and the only
 remaining error is frequency truncation, reported per state by `certificates` (reach).
-Features only pay off when there are fewer of them than cells: a reference state that would need
-at least as many features as cells is better served by the exact dense kernel (the target then
-uses it for that factor, see VelocityFactorTarget.prepare_torus).
+A fixed feature set is accurate only up to a bounded extent (features ~ (reach * extent / 2 pi)^2),
+so the runner sizes the set once, from the extent explored during provisional warmup, and freezes
+it. Beyond that extent accuracy degrades smoothly (the kernel becomes a band-limited SE), which
+the per-state reach certificate reports. Features only pay off when there are fewer of them than
+cells; otherwise the exact dense kernel is used for that factor.
 The likelihood is exact for the feature covariance vs Phi Phi^T + diag(vn + 1/u): Woodbury in
 feature space when there are fewer features than cells, an n x n Cholesky otherwise.
 """
@@ -35,11 +37,16 @@ def periods(wz, Ai):
     return soft_extent(wz) * (1 + MARGIN) + PAD * jnp.sqrt(jnp.sum(Ai ** 2))
 
 
+def extent_scale(wz, A):
+    """P_max * sigma_max(A): the box size in correlation lengths along its widest direction,
+    which (times reach / 2 pi) is the lattice radius needed at this state."""
+    A = np.asarray(A); P = np.asarray(periods(jnp.asarray(wz), jnp.linalg.inv(jnp.asarray(A))))
+    return float(P.max() * np.linalg.svd(A, compute_uv=False)[0])
+
+
 def lattice_radius(wz0, A0, reach=REACH):
     """Radius n of the index set needed for `reach` at a reference state."""
-    A0 = np.asarray(A0); P = np.asarray(periods(jnp.asarray(wz0), jnp.linalg.inv(jnp.asarray(A0))))
-    smax = np.linalg.svd(A0, compute_uv=False)[0]
-    return int(np.ceil(reach * P.max() * smax / (2 * np.pi)))
+    return int(np.ceil(reach * extent_scale(wz0, A0) / (2 * np.pi)))
 
 
 def feature_count(n):
@@ -47,12 +54,16 @@ def feature_count(n):
     return int(np.pi * (n + 1) ** 2 + 1)
 
 
-def index_set(wz0, A0, reach=REACH):
-    """Fixed half-plane elliptical lattice index set, isotropic, sized at a reference state."""
-    n = lattice_radius(wz0, A0, reach)
+def index_from_radius(n):
+    """Half-plane disc of integer frequencies of radius n (isotropic: the tissue may turn or bend)."""
     I, J = np.meshgrid(np.arange(0, n + 1), np.arange(-n, n + 1), indexing='ij'); I, J = I.ravel(), J.ravel()
     keep = ((I > 0) | ((I == 0) & (J > 0))) & ((I / n) ** 2 + (J / n) ** 2 <= 1)
     return np.c_[I[keep], J[keep]].astype(float)
+
+
+def index_set(wz0, A0, reach=REACH):
+    """Fixed index set sized at a reference state."""
+    return index_from_radius(lattice_radius(wz0, A0, reach))
 
 
 def features(wz, A, idx):
