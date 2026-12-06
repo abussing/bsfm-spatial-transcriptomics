@@ -160,8 +160,8 @@ class VelocityRunner(Runner):
     def prior_summary(self):
         """Implied prior scale of the velocity field at rho_mean, in tissue units per unit time.
 
-        lambda's scale follows mgcv's penalty scaling, which depends on the cell design, so the
-        same rho_mean means different velocity amplitudes on different tissues; this records it.
+        lambda multiplies the true thin-plate bending energy (scale.penalty = FALSE), so the
+        implied scale depends only on rho_mean and the tissue extent; this records it.
         """
         v = self.velocity; b = self.basis
         B = np.asarray(b(self.data['slocs']))

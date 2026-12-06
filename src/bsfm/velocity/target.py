@@ -27,8 +27,16 @@ WIDTHS = np.array([1.5, 2.5, 1.5])
 QUAD_SD = 0.1
 
 
+# Default centre of the rho = log(lambda) prior, in true thin-plate bending-energy units
+# (scale.penalty = FALSE, coordinates normalized so the tissue's longest side is 1). Single-factor
+# LAML fits (m = 3, 1,600 cells) selected log10(lambda) = 2, 2.5, 3 and 5 (grid edge) on mgcv's
+# default-scaled penalty; that design's recorded factor 2161.5 converts them to -1.33 ... 1.67.
+# The centre is their midpoint, 10^0.17; rho_sd = 2.5 (natural log) spans about +-2.2 decades.
+RHO_MEAN = 0.17 * np.log(10.)
+
+
 class VelocityFactorTarget:
-    def __init__(self, geometry, genes, types, rho_mean=np.log(100.), rho_sd=2.5, engine='dense', quad_sd=QUAD_SD):
+    def __init__(self, geometry, genes, types, rho_mean=RHO_MEAN, rho_sd=2.5, engine='dense', quad_sd=QUAD_SD):
         self.g = geometry
         self.q_coef = geometry.q
         self.loading_dimension = genes * types

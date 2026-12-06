@@ -1,1 +1,1 @@
-{"k": 16, "m": 3, "max_knots": 300, "knots": 300, "null_dim": 6, "mgcv": "1.9.1"}
+{"k": 16, "m": 3, "max_knots": 300, "knots": 300, "null_dim": 6, "scale_penalty": false, "default_penalty_scale": 436.98334734722965, "mgcv": "1.9.1"}

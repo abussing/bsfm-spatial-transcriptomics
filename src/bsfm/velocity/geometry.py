@@ -41,6 +41,9 @@ class ThinPlateBasis:
     def __init__(self, directory):
         d = Path(directory)
         self.meta = json.loads((d / 'meta.json').read_text())
+        if self.meta.get('scale_penalty') is not False:
+            raise ValueError('Basis must be exported with scale.penalty = FALSE (true thin-plate energy); '
+                             're-run export_basis.R / prepare_basis')
         self.m = int(self.meta['m'])
         self.knots = _read(d / 'Xu.csv')
         self.UZ = _read(d / 'UZ.csv')

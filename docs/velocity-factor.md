@@ -80,15 +80,22 @@ then re-expresses $u_j = \beta_j \sqrt{\lambda p_j}$. Here $r$ is the number of
 penalized coefficients. This is ancillarity–sufficiency interweaving (Yu and Meng,
 2011). A unit test checks that the composition preserves the prior.
 
-**Scale of $\lambda$.** mgcv rescales the thin-plate penalty according to the cell
-design, so a given $\rho_0$ means different velocity amplitudes on different
-tissues. The runner logs the implied prior RMS speed at $\rho_0$ (`velocity_prior`
-event) so the frozen spec can state it. Single-factor LAML fits on about 400 cells
-selected $\log_{10}\lambda$ between 2 and 5, and the fan fits hit the top of the grid.
-The smoke recipes therefore use $\rho_0 = \log 10^{3.5}$ and $\sigma_\rho = 2.5$. On the
-400-cell synthetic root that gives an implied RMS speed of 0.065 per component on a
-0.95-wide tissue. Normalizing the penalty to a fixed generalized variance (Sørbye and
-Rue, 2014) would make $\rho_0$ portable across designs; it is not implemented.
+**Scale of $\lambda$.** The basis is exported with `scale.penalty = FALSE`, so $S$ is the
+true thin-plate bending energy $J(v_c)$ of each component. mgcv's default instead
+divides $S$ by a design-dependent factor (convenient for `gam`'s optimizer). Under that
+default the same function's energy changed about 6× between 400 and 1,600 cells;
+with the true energy it changes by about 1% (tested in `test_velocity_basis.py`).
+$\lambda$ therefore means the same thing on any tissue, given coordinates normalized
+so the tissue's longest side is 1 (as `bsfm.preprocessing` does). The default factor is
+recorded in the basis metadata, so earlier values convert exactly:
+$\lambda_{\text{true}} = \lambda_{\text{default}}/\text{factor}$.
+
+Single-factor LAML fits ($m = 3$, 1,600 cells, factor 2161.5) selected
+$\log_{10}\lambda_{\text{default}} = 2, 2.5, 3$ and $5$ (the last at the grid edge),
+which is $-1.33$ to $1.67$ in true units. The default prior is centred at their
+midpoint, $\rho_0 = \log 10^{0.17} \approx 0.39$, with $\sigma_\rho = 2.5$ (about
+$\pm 2.2$ decades at two standard deviations). The runner logs the implied prior RMS
+speed at $\rho_0$ (`velocity_prior` event).
 
 ## Likelihood engines
 
@@ -146,7 +153,7 @@ python -m bsfm.velocity.run --root ROOT --out OUT --rule RULE --seed 171 --recip
 The recipe is the harmonic recipe plus a `velocity` block, with every key required:
 
 ```json
-"velocity": {"basis": "ROOT_BASIS", "engine": "dense", "rho_mean": 8.06, "rho_sd": 2.5,
+"velocity": {"basis": "ROOT_BASIS", "engine": "dense", "rho_mean": 0.39, "rho_sd": 2.5,
              "quad_sd": 0.1, "mesh_n": 21, "steps": 4, "interweave": true}
 ```
 
