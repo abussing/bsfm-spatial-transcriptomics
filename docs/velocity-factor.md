@@ -327,6 +327,59 @@ must declare `velocity_warp` (and `torus_features` for the torus engine) in plac
 `python -m bsfm.method_status --recipe RECIPE.json --model velocity [--torus]`.
 HPC runs need a frozen spec and explicit authorization, as for every experiment.
 
+## Status for review
+
+**Base.** This branch is built on `main` (297013e). The live line of development,
+`experiment/nugget-anchored-full-20261201`, has a feature-space GPU backend
+(`FeatureRunner`, `sampler/finite_features.py`, `sampler/gaussian_device.py`) and its
+own runner hooks (`make_target`, `make_kernel`, `joint_paint`, `saved_geometry`).
+The two hook refactors overlap, and the velocity code should move onto that branch.
+
+**Not yet scalable to 15k cells (open, highest priority).** The torus engine makes the
+NUTS likelihood low-rank, but the Gibbs sweep around it is still the `main` runner's:
+- `refresh_eta` / `draw_single_eta` build a dense $n \times n$ covariance per factor
+  (`VelocityFactorTarget.covariance`).
+- `draw_joint_eta` solves a $(kn) \times (kn)$ system.
+- `save_state` takes bank-cell kernels from `geometry()`, which forms $R = \Phi\Phi^\top$
+  ($n \times n$) even in torus mode.
+
+`FeatureRunner` replaces exactly these with feature-space versions (paint draws on the
+device, conjugate gradients for the joint draw, kernel subsets). Porting means giving
+`VelocityFactorTarget` that interface (`feature_geometry`, `draw_paint`,
+`kernel_subset`) using the torus features.
+
+**Settled, with evidence:**
+- **Velocity warp:** true-energy penalty, isotropic bending prior, grid flow (fold-free,
+  accurate to $10^{-8}$ correlation lengths), exact resume. See the sections above.
+- **Sampler:**
+  - Adaptation of at least 303 transitions (two PyMC windows; the runner flags less).
+  - The PC prior on the wind scale.
+  - $\rho$ updated inside NUTS plus the centered interweaving step.
+- **Speed:**
+  - `potri` inverse, 1/30 grid, hand-derived torus gradient, elliptical index set, all
+    measured.
+  - Per-call overhead is negligible (JAX 0.004 ms, PyMC 0.03 ms per gradient), so a
+    fully jitted target would not help.
+
+**Open, with what would decide them:**
+- **Trajectory length on real runs.** With good adaptation the sandbox saw 15–63
+  leapfrogs. Run `python -m bsfm.velocity.diagnose` on the first GPU runs: a large
+  width ratio under the learned metric means adaptation is the problem; a small ratio
+  with long trajectories means curvature.
+- **Bending fields.** Keep them with a fixed prior (current), add a learned scale
+  (Marra and Wood double penalty), or drop them. Decide with a horseshoe comparison.
+- **PC prior calibration** on real tissue ($P(\rho < -3) = 1\%$ is a judgment).
+- **NUFFT/Toeplitz for the torus Woodbury step** ($O(nR^2) \to O(n + R\log R) + R^3$).
+  Deferred: on a GPU, $nR^2$ at about 1,000 features is milliseconds. It would need the
+  `jax-finufft` dependency.
+- **$\rho$ as a Gibbs block** (`RhoFixedView`, `rho_given_u`, tested, not wired): no
+  robust gain in the sandbox.
+
+**Tests and environment.** The velocity tests run in about 3 minutes. Basis tests and
+runner tests need R with mgcv and are skipped otherwise. In this sandbox, 37 tests
+outside the velocity code fail identically on `main` and on this branch, for missing
+packages (`h5py`, BlackJAX 1.3).
+
 ## Evidence and its limits
 
 - **Numerical checks:**
