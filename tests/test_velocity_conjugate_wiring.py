@@ -27,7 +27,7 @@ def test_sweep_passes_current_prior_scale_to_each_conjugate_draw(monkeypatch, ru
     r.c, r.g, r.k, r.n = 2, 3, 2, 8
     r.Y = rng.normal(size=(r.g, r.n))
     r.ones = np.ones_like(r.Y)
-    r.b = np.full(r.g, .3)
+    r.b = .25 * np.var(r.Y, axis=1)
     r.slices = [slice(0, 4), slice(4, 8)]
     r.sharing = np.full(r.k, .2)
     r.rng = np.random.default_rng(39)
