@@ -140,7 +140,7 @@ def test_no_dense_fallback_and_recipe_contract(prepared, tmp_path):
 def recipe(basis, **extra):
     v = dict(basis=str(basis), engine='torus', rho_prior=dict(type='pc', floor=-3., floor_probability=.01),
              quad_sd=QUAD_SD, steps=4, interweave=True, flow='grid', grid_spacing=1 / 30, grid_margin=1.5,
-             features=FEATURES)
+             features=FEATURES, torus_algebra='structured')
     comps = ['feature_device_backend', 'harmonic_runner_schedule', 'loading_paint_orbits', 'torus_features',
              'variance_nugget_split', 'velocity_warp']
     r = dict(provisional=4, settle=2, adaptation=4, draws=4, depth=3, window=25, cooldown=2, maximum_sweeps=30,

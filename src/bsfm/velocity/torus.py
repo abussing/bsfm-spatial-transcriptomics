@@ -148,6 +148,87 @@ def feature_loglik(Phi, logvs, logvn, u, obs):
     return observation_loglik(Phi, logvs, logvn, u, obs)
 
 
+# ---- structured algebra: the same likelihood without forming Phi -------------------------
+#
+# Phi = B diag(a) with B = [1, cos(k.x), sin(k.x)] for integer k and phases x = 2 pi w / P, and
+# a = [sqrt(2 pi / area), sqrt(2 wt), sqrt(2 wt)]. Every entry of B^T diag(d) B is a weighted sum at a
+# difference or sum of two lattice frequencies:
+#     cos_k cos_l = (Re T(k-l) + Re T(k+l)) / 2      sin_k sin_l = (Re T(k-l) - Re T(k+l)) / 2
+#     cos_k sin_l = (Im T(k+l) - Im T(k-l)) / 2      T(D) = sum_i d_i exp(i D.x_i)
+# and k +- l fills a small grid ((3 K_x + 1) x (4 K_y + 1): about 58 x 77 for 1,199 features on a
+# square tissue). exp(i D.x) = exp(i D_x x) exp(i D_y y), so the whole grid is one product
+# T = E_x^T diag(d) E_y costing n x 58 x 77 instead of n R^2. This is the Toeplitz-plus-Hankel
+# structure used by equispaced Fourier GPs (Greengard et al. 2023, arXiv:2210.10210); with a grid this
+# small the sums are evaluated exactly, without NUFFT. The R x R Cholesky and its exact log-determinant
+# are unchanged. Reverse mode runs through the same small product and an index gather, so the
+# gradient has no n R^2 term either.
+
+def structure(idx):
+    """Integer bookkeeping for structured_loglik, built once per index set (numpy)."""
+    k = np.rint(np.asarray(idx, float)).astype(int)
+    if not np.all(k[:, 0] >= 0):
+        raise ValueError('structured algebra expects the half-plane index set of index_from_count')
+    Kx, Ky = int(k[:, 0].max()), int(np.abs(k[:, 1]).max())
+    ax, ay = np.arange(-Kx, 2 * Kx + 1), np.arange(-2 * Ky, 2 * Ky + 1)
+    flat = lambda D: (D[..., 0] + Kx) * len(ay) + (D[..., 1] + 2 * Ky)
+    return dict(ax=ax.astype(float), ay=ay.astype(float), zero=int(flat(np.zeros(2, int))),
+                single=flat(k).astype(np.int32), minus=flat(k[:, None] - k[None]).astype(np.int32),
+                plus=flat(k[:, None] + k[None]).astype(np.int32))
+
+
+@jax.custom_vjp
+def gaussian_core(M, b):
+    """b^T M^-1 b / 2 - log det M / 2 for symmetric positive definite M."""
+    L = jnp.linalg.cholesky(M)
+    return .5 * b @ jax.scipy.linalg.cho_solve((L, True), b) - jnp.sum(jnp.log(jnp.diag(L)))
+
+
+def _core_fwd(M, b):
+    L = jnp.linalg.cholesky(M)
+    s = jax.scipy.linalg.cho_solve((L, True), b)
+    return .5 * b @ s - jnp.sum(jnp.log(jnp.diag(L))), (L, s)
+
+
+def _core_bwd(res, g):
+    L, s = res
+    Minv = jax.scipy.linalg.cho_solve((L, True), jnp.eye(L.shape[0]))
+    return -.5 * g * (jnp.outer(s, s) + Minv), g * s          # d/dM, d/db
+
+
+gaussian_core.defvjp(_core_fwd, _core_bwd)
+
+
+def structured_gram(wz, A, idx, st, d, strengths):
+    """(a, B^T diag(d) B, B^T strengths) without forming B: the column scales a, the unscaled Gram
+    matrix and the unscaled projection of a vector, from the difference-grid sums."""
+    Ai = jnp.linalg.inv(A); P = periods(wz, Ai)
+    nu = 2 * jnp.pi * idx / P; om = nu @ Ai
+    area = jnp.abs(jnp.linalg.det(A)) * P[0] * P[1]
+    wt = 2 * jnp.pi * jnp.exp(-.5 * jnp.sum(om ** 2, 1)) / area
+    a = jnp.r_[jnp.sqrt(2 * jnp.pi / area)[None], jnp.sqrt(2 * wt), jnp.sqrt(2 * wt)]
+    x = 2 * jnp.pi * wz / P
+    Ex = jnp.exp(1j * x[:, :1] * jnp.asarray(st['ax'])[None])
+    Ey = jnp.exp(1j * x[:, 1:] * jnp.asarray(st['ay'])[None])
+    T = ((Ex * d[:, None]).T @ Ey).ravel()
+    U = ((Ex * strengths[:, None]).T @ Ey).ravel()
+    Tm, Tp, Tk = T[st['minus']], T[st['plus']], T[st['single']]
+    cc = .5 * (Tm.real + Tp.real); ss = .5 * (Tm.real - Tp.real); cs = .5 * (Tp.imag - Tm.imag)
+    G = jnp.block([[T[st['zero']].real[None, None], Tk.real[None], Tk.imag[None]],
+                   [Tk.real[:, None], cc, cs],
+                   [Tk.imag[:, None], cs.T, ss]])
+    Uk = U[st['single']]
+    return a, G, jnp.r_[U[st['zero']].real[None], Uk.real, Uk.imag]
+
+
+def structured_loglik(wz, A, idx, st, logvs, logvn, u, obs):
+    """woodbury_loglik(features(wz, A, idx), ...) computed in O(n K_x K_y + R^3) without Phi."""
+    D = jnp.exp(logvn) + 1. / u; Di = 1. / D; vs = jnp.exp(logvs)
+    a, G, Bd = structured_gram(wz, A, idx, st, Di, Di * obs)
+    R = a.shape[0]
+    M = jnp.eye(R) / vs + a[:, None] * G * a[None]
+    return gaussian_core(M, a * Bd) - .5 * (obs @ (Di * obs) + jnp.sum(jnp.log(D)) + R * logvs)
+
+
 def certificates(z, wz, A, idx):
     """coverage: min distance between any cell pair and a wrap-around image (corr. lengths);
     reach: smallest frequency magnitude just outside the index set (corr. lengths^-1);

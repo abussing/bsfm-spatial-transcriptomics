@@ -20,7 +20,7 @@ def block(basis, engine='dense', flow='grid'):
              steps=4, interweave=True, flow=flow)
     v.update(dict(grid=dict(grid_spacing=1 / 30, grid_margin=1.5), mesh=dict(mesh_n=11), cells={})[flow])
     if engine == 'torus':
-        v.update(features=41)
+        v.update(features=41, torus_algebra='structured')
     return v
 
 
@@ -63,6 +63,7 @@ def test_recipe_block_must_state_every_choice(tmp_path):
     for bad in ({k: x for k, x in v.items() if k != 'rho_prior'}, dict(v, rho_prior=dict(type='pc', floor=-3.)), dict(v, rho_mean=.39), dict(v, extra=1), dict(v, engine='lattice'),
                 dict(v, interweave=1), dict(v, engine='torus'), dict(block(tmp_path, 'torus'), features=2),
                 dict(block(tmp_path, 'torus'), features=40.), dict(block(tmp_path, 'torus'), reach=5.),
+                dict(block(tmp_path, 'torus'), torus_algebra='nufft'),
                 dict(v, flow='triangles'), dict(grid, mesh_n=21), {k: x for k, x in grid.items() if k != 'grid_margin'},
                 dict(grid, grid_spacing=0.), dict(block(tmp_path, flow='cells'), grid_spacing=.01),
                 dict(block(tmp_path, flow='mesh'), mesh_n=2)):

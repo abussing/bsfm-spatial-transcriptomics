@@ -266,9 +266,11 @@ implied RMS wind speed at its median (`velocity_prior` event).
     $2\pi\cdot 19.5/3.7 \approx 33$ correlation lengths. With the 10% margin and the pad
     of 4 correlation lengths on each side, that is an outer correlation length of at
     least about 1/23 of the tissue width. Elongated tissues are similar, along each axis.
-  - **Likelihood:** Woodbury when features < cells, otherwise $n \times n$. The
-    Woodbury gradient is hand-derived, as in the TQFF feature likelihood: the only
-    $O(nR^2)$ work is $\Phi M^{-1}$, and JAX differentiates everything upstream.
+  - **Likelihood:** Woodbury when features < cells, otherwise $n \times n$, with two
+    exact algebras chosen by `"torus_algebra"` (next subsection). `"features"` forms
+    $\Phi$ and uses a hand-derived Woodbury gradient, as in the TQFF feature likelihood
+    (the $O(nR^2)$ work is $\Phi^\top D^{-1}\Phi$ and $\Phi M^{-1}$). `"structured"`
+    never forms $\Phi$.
   - **Dense fallback (CPU runner only):** if the requested count is at least the number
     of cells, `VelocityRunner` uses the exact dense kernel for that tissue. The feature
     runner has no dense path and refuses at start-up.
@@ -281,11 +283,46 @@ Accuracy against features on a near-isotropic 600-cell test state (torus minus d
 | 201 | 0.9985 (reach 3.4) | $2.2\times10^{-2}$ | $5.4\times10^{-1}$ |
 | 401 | 0.999995 (reach 4.75) | $3.5\times10^{-4}$ | $1.8\times10^{-2}$ |
 
-Measured cost of the torus gradient at 15,000 cells (this machine, 2 threads): 905 ms
-at 797 features and 3.5 s at 1,961, after the hand gradient (it was 1.1 s and 5.5 s).
-For comparison, the TQFF feature likelihood itself takes 0.6 s at its 784 columns on
-the same machine. Neither is fast on a CPU; GPUs run this $O(nR^2)$ algebra in
-milliseconds.
+### Structured algebra (`"torus_algebra": "structured"`)
+
+The torus frequencies are integer lattice points $k$ at phases $x_i = 2\pi w_i/P$, and
+$\Phi = B\,\mathrm{diag}(a)$ with $B = [1, \cos(k\cdot x), \sin(k\cdot x)]$. Every entry of
+$B^\top D^{-1} B$ is a weighted sum at a difference or sum of two lattice frequencies:
+
+$$
+\cos_k\cos_l = \tfrac12\,\mathrm{Re}\,[T(k-l) + T(k+l)],\quad
+\sin_k\sin_l = \tfrac12\,\mathrm{Re}\,[T(k-l) - T(k+l)],\quad
+\cos_k\sin_l = \tfrac12\,\mathrm{Im}\,[T(k+l) - T(k-l)],
+$$
+
+with $T(\Delta) = \sum_i d_i\, e^{i\Delta\cdot x_i}$ and $d = 1/D$. The differences and
+sums fill a small grid, $(3K_x+1)\times(4K_y+1)$: 58 × 77 for 1,199 features on a
+square tissue. The exponential factors by axis, so the whole grid is one product,
+$T = E_x^\top\,\mathrm{diag}(d)\,E_y$, costing $n \cdot 58 \cdot 77$ instead of $nR^2$.
+This is the Toeplitz-plus-Hankel structure of equispaced Fourier GPs
+([Greengard et al., arXiv:2210.10210](https://arxiv.org/abs/2210.10210)). With a grid
+this small the sums are evaluated exactly, so no NUFFT and no new dependency are needed.
+The $R\times R$ Cholesky and its exact log-determinant are unchanged. Reverse mode runs
+through the same small product and an index gather (a scatter-add backward), plus a
+hand VJP of the Gaussian core $\tfrac12 b^\top M^{-1}b - \tfrac12\log\det M$, so the
+gradient has no $nR^2$ term either. It matches `"features"` to $10^{-12}$ in value and
+gradient (`tests/test_velocity_torus.py`).
+
+Log-likelihood and gradient, jitted, this machine (2 CPU threads):
+
+| Cells | Features | Grid | `features` | `structured` | Speedup |
+|---|---|---|---|---|---|
+| 2,372 | 1,199 | 58 × 77 | 407 ms | 159 ms | 2.6× |
+| 15,000 | 799 | 49 × 65 | 751 ms | 142 ms | 5.3× |
+| 15,000 | 1,199 | 58 × 77 | 1,826 ms | 270 ms | 6.8× |
+| 15,000 | 1,599 | 67 × 89 | 2,513 ms | 445 ms | 5.6× |
+
+After this change the $R^3$ Cholesky and the $M^{-1}$ needed for its gradient dominate.
+GPUs run large matrix products far more efficiently than small Cholesky factorizations,
+so the GPU speedup will be smaller than on the CPU and must be measured. On a GPU the
+scatter-add backward is not bit-deterministic unless
+`XLA_FLAGS=--xla_gpu_deterministic_ops=true` is set. The feature runner's paint draws
+still form $\Phi$ (once per sweep per factor, not per leapfrog).
 
 ## Feature-space Gibbs sweep (`bsfm.velocity.feature`)
 
@@ -333,7 +370,8 @@ The recipe is the harmonic recipe plus a `velocity` block, with every key requir
 
 For `"flow": "mesh"` replace the grid keys with `"mesh_n"`; `"flow": "cells"` takes no
 extra keys. Keys belonging to another mode are refused.
-For `"engine": "torus"`, add `"features"` (an integer, e.g. 1200). The `method_selection`
+For `"engine": "torus"`, add `"features"` (an integer, e.g. 1200) and `"torus_algebra"`
+(`"structured"`, or `"features"` as the reference; same density). The `method_selection`
 must declare `velocity_warp` (and `torus_features` for the torus engine) in place of
 `harmonic_warp`. Preflight with
 `python -m bsfm.method_status --recipe RECIPE.json --model velocity [--torus]`.
@@ -386,9 +424,8 @@ time per sweep, memory, joint-paint iteration counts, and whether any
 - **Bending fields.** Keep them with a fixed prior (current), add a learned scale
   (Marra and Wood double penalty), or drop them. Decide with a horseshoe comparison.
 - **PC prior calibration** on real tissue ($P(\rho < -3) = 1\%$ is a judgment).
-- **NUFFT/Toeplitz for the torus Woodbury step** ($O(nR^2) \to O(n + R\log R) + R^3$).
-  Deferred: on a GPU, $nR^2$ at about 1,000 features is milliseconds. It would need the
-  `jax-finufft` dependency.
+- **NUFFT.** Not needed at these sizes: the structured algebra evaluates the
+  difference-grid sums exactly. It would pay only for tens of thousands of features.
 - **$\rho$ as a Gibbs block** (`RhoFixedView`, `rho_given_u`, tested, not wired): no
   robust gain in the sandbox.
 

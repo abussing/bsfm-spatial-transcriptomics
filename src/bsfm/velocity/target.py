@@ -53,8 +53,13 @@ def cholesky_inverse(lower):
     return inverse + np.tril(inverse, -1).T
 
 
+# Torus likelihood algebra (same density): 'features' forms Phi and uses Woodbury with the hand
+# gradient, O(n R^2); 'structured' builds Phi^T D^-1 Phi from difference-grid sums without forming Phi,
+# O(n K_x K_y + R^3) (bsfm.velocity.torus.structured_loglik).
+TORUS_ALGEBRAS = ('features', 'structured')
+
 class VelocityFactorTarget:
-    def __init__(self, geometry, genes, types, rho_prior=None, engine='dense', quad_sd=QUAD_SD):
+    def __init__(self, geometry, genes, types, rho_prior=None, engine='dense', quad_sd=QUAD_SD, torus_algebra='features'):
         self.g = geometry
         self.q_coef = geometry.q
         self.loading_dimension = genes * types
@@ -62,6 +67,9 @@ class VelocityFactorTarget:
         if engine not in ('dense', 'torus'):
             raise ValueError(f'Unknown likelihood engine {engine!r}')
         self.engine = engine
+        if torus_algebra not in TORUS_ALGEBRAS:
+            raise ValueError(f'Unknown torus algebra {torus_algebra!r}')
+        self.torus_algebra = torus_algebra
         self.idx = None
         self.torus_active = None                                      # set by use_features
         b = geometry.basis
@@ -122,9 +130,16 @@ class VelocityFactorTarget:
             A = jnp.array([[jnp.exp(a), 0.], [c, jnp.exp(d)]])
             return SCALE * positions(beta), A
 
-        def loglik(q, n, u, obs):
-            wz, A = warped(q)
-            return _torus.feature_loglik(_torus.features(wz, A, idx), q[0], n, u, obs)
+        if self.torus_algebra == 'structured':
+            st = _torus.structure(self.idx)
+
+            def loglik(q, n, u, obs):
+                wz, A = warped(q)
+                return _torus.structured_loglik(wz, A, idx, st, q[0], n, u, obs)
+        else:
+            def loglik(q, n, u, obs):
+                wz, A = warped(q)
+                return _torus.feature_loglik(_torus.features(wz, A, idx), q[0], n, u, obs)
 
         self._torus_warped = jax.jit(warped)
         self._torus_vg = jax.jit(jax.value_and_grad(loglik, argnums=(0, 1)))

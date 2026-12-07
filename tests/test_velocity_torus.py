@@ -104,6 +104,28 @@ def test_hand_derived_woodbury_gradient_matches_autodiff():
     np.testing.assert_allclose(np.asarray(jax.grad(f_new)(z)), np.asarray(jax.grad(f_ref)(z)), rtol=1e-9, atol=1e-11)
 
 
+def test_structured_algebra_is_the_same_likelihood_without_phi():
+    """Difference-grid (Toeplitz-plus-Hankel) assembly = Phi^T D^-1 Phi, and the full target agrees."""
+    rng = np.random.default_rng(4); n = 500
+    wz = jnp.asarray(rng.uniform(-6, 6, (n, 2)) * np.array([1.6, .7]))          # elongated tissue
+    A = jnp.asarray([[1.1, 0.], [.25, .8]])                                      # sheared affine
+    idx = torus.index_from_count(np.ptp(np.asarray(wz), axis=0), 201); st = torus.structure(idx); idx = jnp.asarray(idx)
+    d = jnp.asarray(rng.uniform(.2, 2., n)); y = jnp.asarray(rng.standard_normal(n))
+    a, G, Bd = torus.structured_gram(wz, A, idx, st, d, d * y)
+    Phi = torus.features(wz, A, idx)
+    np.testing.assert_allclose(a[:, None] * G * a[None], Phi.T @ (d[:, None] * Phi), atol=1e-12)
+    np.testing.assert_allclose(a * Bd, Phi.T @ (d * y), atol=1e-12)
+    # target level: value and gradient in every coordinate of q (through the flow) and the nugget
+    _, tor, q = pair()
+    ref = VelocityFactorTarget(tor.g, genes=10, types=2, engine='torus', torus_algebra='structured')
+    ref.use_features(FEATURES); ref.set_context(tor.u, tor.ct, tor.penalty, tor.nugget)
+    v0, g0 = tor.value_gradient(q); v1, g1 = ref.value_gradient(q)
+    np.testing.assert_allclose(v1, v0, rtol=1e-12)
+    np.testing.assert_allclose(g1, g0, rtol=1e-9, atol=1e-9)
+    with pytest.raises(ValueError):
+        VelocityFactorTarget(tor.g, genes=10, types=2, engine='torus', torus_algebra='nufft')
+
+
 def test_fixed_index_set_has_the_requested_size_and_lowest_physical_frequencies():
     extent = np.array([1.6, .7])                                                 # elongated tissue
     for count in (3, 101, 1200, 1201):

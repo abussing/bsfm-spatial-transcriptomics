@@ -15,7 +15,8 @@ Recipe block (all keys required, so the frozen spec states every modelling choic
                  "grid_spacing": float, "grid_margin": float   (flow "grid": fractions of the
                                                                 tissue's longest side),
                  "mesh_n": int                                 (flow "mesh"),
-                 "features": int                               (engine "torus")}
+                 "features": int,                              (engine "torus")
+                 "torus_algebra": "structured" | "features"    (engine "torus"; same density)}
 
 Flow modes (bsfm.velocity.geometry): "grid" tabulates the thin-plate wind on a fixed grid and
 every cell follows it (smooth, fold-free, fast); "cells" follows the exact wind per cell;
@@ -37,7 +38,7 @@ import numpy as np
 from ..harmonic import run as harmonic_run
 from ..harmonic.run import Runner
 from .geometry import ThinPlateBasis, VelocityGeometry, SCALE
-from .target import VelocityFactorTarget, WIDTHS
+from .target import VelocityFactorTarget, WIDTHS, TORUS_ALGEBRAS
 from .smoothing import interweave_rho
 from . import torus as _torus
 from . import rho_prior
@@ -58,7 +59,7 @@ def velocity_settings(recipe):
         raise ValueError('Velocity recipe requires a "velocity" block; see bsfm.velocity.run')
     if v.get('flow') not in FLOW_KEYS:
         raise ValueError('velocity flow must be grid, cells or mesh')
-    need = KEYS | FLOW_KEYS[v['flow']] | ({'features'} if v.get('engine') == 'torus' else set())
+    need = KEYS | FLOW_KEYS[v['flow']] | ({'features', 'torus_algebra'} if v.get('engine') == 'torus' else set())
     if set(v) != need:
         raise ValueError('velocity block keys must be exactly ' + ', '.join(sorted(need))
                          + '; missing=' + str(sorted(need - set(v))) + ' unused=' + str(sorted(set(v) - need)))
@@ -75,6 +76,8 @@ def velocity_settings(recipe):
         raise ValueError('velocity grid_spacing must be in (0, 0.25] and grid_margin positive')
     if v['engine'] == 'torus' and not (type(v['features']) is int and v['features'] >= 3):
         raise ValueError('torus features must be an integer >= 3')
+    if v['engine'] == 'torus' and v['torus_algebra'] not in TORUS_ALGEBRAS:
+        raise ValueError('torus_algebra must be one of ' + ', '.join(TORUS_ALGEBRAS))
     return v
 
 
@@ -108,7 +111,8 @@ class VelocityRunner(Runner):
     def make_velocity_target(self):
         v = self.velocity
         return VelocityFactorTarget(self.vgeometry, self.g, self.c, rho_prior=self.rho_prior,
-                                    engine=v['engine'], quad_sd=v['quad_sd'])
+                                    engine=v['engine'], quad_sd=v['quad_sd'],
+                                    torus_algebra=v.get('torus_algebra', 'features'))
 
     def identity_inputs(self):
         directory = Path(self.velocity['basis'])
