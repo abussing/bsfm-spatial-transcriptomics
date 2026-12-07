@@ -51,7 +51,17 @@ def main():
     a.out.mkdir(parents=True,exist_ok=False)
     base_sweep=before['state']['sweeps']
     count=a.sweeps
-    cmd=[sys.executable,'-m','bsfm.velocity.feature','--root',str(a.root),
+    # The strict receipt distinguishes a CLI class (__main__) from the same
+    # class imported by a validation harness. Recreate the saved entry point;
+    # never edit the receipt or relax source/input/recipe identity checks.
+    implementation=before['identity']['method_selection']['implementation']
+    if implementation=='__main__.VelocityFeatureRunner':
+        entry=['-m','bsfm.velocity.feature']
+    elif implementation=='bsfm.velocity.feature.VelocityFeatureRunner':
+        entry=['-c','from bsfm.velocity.feature import main; main()']
+    else:
+        raise ValueError('Unsupported saved runner entry point: '+implementation)
+    cmd=[sys.executable,*entry,'--root',str(a.root),
          '--rule',str(a.rule),'--seed',str(a.seed),'--recipe',str(a.recipe)]
     for branch in ('uninterrupted','interrupted'):
         d=a.out/branch;d.mkdir();shutil.copy2(a.checkpoint,d/'checkpoint.pkl')
