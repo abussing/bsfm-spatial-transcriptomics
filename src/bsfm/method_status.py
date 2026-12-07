@@ -28,6 +28,13 @@ def harmonic_components(model, recipe, *, alternative=False, extra=()):
         selected.append('harmonic_warp')
     if model == 'velocity':
         selected.append('velocity_warp')
+    adaptation_start = recipe.get('adaptation_start', 'identity')
+    if adaptation_start not in ('identity', 'previous'):
+        raise ValueError('adaptation_start must be identity or previous')
+    if adaptation_start == 'previous':
+        if model != 'velocity':
+            raise ValueError('Previous-metric adaptation is implemented only for velocity runs')
+        selected.append('warm_started_adaptation')
     if recipe.get('orbit_updates', False):
         selected.append('loading_paint_orbits')
     return sorted(set(selected).union(extra))

@@ -427,7 +427,9 @@ time per sweep, memory, joint-paint iteration counts, and whether any
 - **Velocity warp:** true-energy penalty, isotropic bending prior, grid flow (fold-free,
   accurate to $10^{-8}$ correlation lengths), exact resume. See the sections above.
 - **Sampler:**
-  - Adaptation of at least 303 transitions (two PyMC windows; the runner flags less).
+  - The sandbox recommends 303 transitions; this is not a universal minimum.
+    PyMC updates covariance every transition and changes covariance accumulators
+    at its expanding-window boundaries.
   - The PC prior on the wind scale.
   - $\rho$ updated inside NUTS plus the centered interweaving step.
 - **Speed:**
@@ -438,8 +440,10 @@ time per sweep, memory, joint-paint iteration counts, and whether any
 **Open, with what would decide them:**
 - **Trajectory length on real runs.** With good adaptation the sandbox saw 15–63
   leapfrogs. Run `python -m bsfm.velocity.diagnose` on the first GPU runs: a large
-  width ratio under the learned metric means adaptation is the problem; a small ratio
-  with long trajectories means curvature.
+  width ratio under the learned metric indicates residual local anisotropy. It
+  cannot alone separate unfinished adaptation from geometry that changes with
+  position or Gibbs context. A small ratio at one endpoint does not establish
+  that the remaining trajectory length is irreducible.
 - **Bending fields.** Keep them with a fixed prior (current), add a learned scale
   (Marra and Wood double penalty), or drop them. Decide with a horseshoe comparison.
 - **PC prior calibration** on real tissue ($P(\rho < -3) = 1\%$ is a judgment).
@@ -498,3 +502,32 @@ packages (`h5py`, BlackJAX 1.3).
   - Mixing of $\rho$ and $A$ over long chains.
   - The calibration of the $\rho$ prior on real tissues.
   - Any advantage over the harmonic runner.
+
+## Optional warm-started adaptation
+
+`adaptation_start` is `identity` (the default, including an omitted key) or
+`previous`. The latter must also declare `warm_started_adaptation` in the
+experimental method selection. It is not a promoted default.
+
+Provisional adaptation is unchanged. At the start of final adaptation, `previous`
+initializes PyMC's FullAdapt covariance from that factor's frozen provisional
+covariance, and dual averaging from its averaged step size. New covariance
+accumulators are centred at the current state with weight 10, matching PyMC's
+identity-start weight. Full-metric learning continues. A factor-specific rewarm
+uses that factor's current covariance and averaged step size in the same way.
+The inherited initialization is checkpointed so reconstruction and mid-adaptation
+resume use the same initial covariance metadata. Frozen production and health
+rules are unchanged. Existing frozen jobs remain on their pinned source.
+
+`bsfm.velocity.compare_adaptation` makes a recorded new experiment from an
+untouched final-adaptation checkpoint. It verifies checkpoint/events and input
+hashes, and rejects changes to the statistical model, settling schedule, algebra,
+or other transition settings. Both arms receive exactly the same settled state
+and RNG states. This is an explicit experimental fork, not a source-drift resume.
+
+The first comparison holds settling fixed. Compare adaptation and production
+cost separately, including rewarms, and use full expression-covariance summaries
+for ESS per second and per actual NUTS target evaluation. A single matched pair
+cannot establish a universally better warmup. Longer settling or extensions must
+be separate comparisons. Do not stop tuning merely because leapfrogs plateau;
+local Hessian width ratios are also insufficient as a stopping certificate.

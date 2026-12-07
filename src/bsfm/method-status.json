@@ -2,6 +2,12 @@
   "schema_version": 1,
   "scope": "Component admission for the harmonic factor-model runner family; not a certification of posterior exploration. Research code may live on main without being promoted.",
   "components": {
+    "warm_started_adaptation": {
+      "status": "experimental",
+      "scope": "Velocity final adaptation and factor-specific rewarms start with the preceding covariance and averaged step size; provisional adaptation remains unchanged.",
+      "correctness": "PyMC FullAdapt with weight 10 and fresh covariance accumulators and dual averaging; checkpoint and inheritance tests in tests/test_velocity_warmstart.py.",
+      "benefit": "Unproven; identity remains the default. Compare matched settled states, production covariance ESS, and total cost before promotion."
+    },
     "canonical_conjugate_blocks": {
       "status": "established",
       "scope": "Inherited Gaussian loading, observation-noise and shrinkage algorithms; applicability depends on the supplied conditional precision.",

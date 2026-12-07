@@ -146,3 +146,9 @@ Future runner variants must register their additional components and extend the
 admission test. The register is initially scoped to this runner family, not a
 claim that every historical script has been audited. There is no automated
 convergence certificate or automatic promotion rule.
+
+Warm-started velocity adaptation is an opt-in experiment (`adaptation_start:
+previous`), registered separately as `warm_started_adaptation`. Identity remains
+the default. It reuses a covariance and averaged step size, not old covariance
+accumulators; checkpoint and matched-trajectory checks establish implementation
+behavior, not improved mixing. See docs/velocity-factor.md.

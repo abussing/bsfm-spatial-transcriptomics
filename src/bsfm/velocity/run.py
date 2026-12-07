@@ -37,6 +37,7 @@ from pathlib import Path
 import numpy as np
 from ..harmonic import run as harmonic_run
 from ..harmonic.run import Runner
+from ..harmonic.backend import Kernel
 from .geometry import ThinPlateBasis, VelocityGeometry, SCALE
 from .target import VelocityFactorTarget, WIDTHS, TORUS_ALGEBRAS
 from .smoothing import interweave_rho
@@ -45,10 +46,8 @@ from . import rho_prior
 from .prepare_basis import FILES
 
 KEYS = {'basis', 'engine', 'rho_prior', 'quad_sd', 'steps', 'interweave', 'flow'}
-# PyMC's full-metric adaptation (adapt_full) updates in windows of 101, then 202 transitions; a metric
-# learned from fewer than two windows barely differs from the identity. Sandbox measurements: 40
-# tuning transitions left the posterior width ratio under the learned metric at 53 and trajectories
-# at the depth cap; 300 brought it to about 7 and raised effective samples per evaluation about 5x.
+# Recipe recommendation from the sandbox, not a mathematical minimum. PyMC
+# updates the covariance every transition; windows replace its accumulators.
 ADAPTATION_MINIMUM = 101 + 202
 FLOW_KEYS = {'grid': {'grid_spacing', 'grid_margin'}, 'cells': set(), 'mesh': {'mesh_n'}}
 
@@ -91,6 +90,20 @@ class VelocityRunner(Runner):
     def method_components(self):
         return ('torus_features',) if self.velocity['engine'] == 'torus' else ()
 
+    def make_kernel(self, j, q, seed, tune):
+        initial = None
+        if self.recipe.get('adaptation_start', 'identity') == 'previous':
+            initial = self.state.get('adaptation_initial', [None] * self.k)[j]
+        return Kernel(self.targets[j], q, seed, tune, depth=self.recipe['depth'], initial_tuning=initial)
+
+    def retire_kernel(self, j):
+        if self.recipe.get('adaptation_start', 'identity') == 'previous':
+            saved = self.state.setdefault('adaptation_initial', [None] * self.k)
+            saved[j] = self.kernels[j].tuning_parameters()
+            self.emit('adaptation_inherited', factor=j, stage=self.state['stage'],
+                      sweep=self.state['sweeps'], initial_weight=10, **saved[j])
+        super().retire_kernel(j)
+
     # ---- model hooks --------------------------------------------------------------------
     def build_targets(self, rule, model):
         v = self.velocity
@@ -132,7 +145,7 @@ class VelocityRunner(Runner):
             short = {k: int(self.recipe[k]) for k in ('provisional', 'adaptation') if int(self.recipe[k]) < ADAPTATION_MINIMUM}
             if short:
                 self.emit('adaptation_short', transitions=short, minimum=ADAPTATION_MINIMUM,
-                          note='full-metric adaptation needs two PyMC windows; expect long NUTS trajectories')
+                          note='shorter than the sandbox recommendation; covariance updates every transition')
         if self.velocity['engine'] == 'torus':
             for t in self.targets:
                 t.use_features(self.velocity['features'])

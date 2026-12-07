@@ -49,6 +49,10 @@ class Runner:
     def make_kernel(self, j, q, seed, tune):
         return Kernel(self.targets[j], q, seed, tune, depth=self.recipe['depth'])
 
+    def retire_kernel(self, j):
+        """Hook for an explicitly selected adaptation-start experiment."""
+        self.kernels[j] = None
+
     def make_pde(self):
         return PDE(self.data['slocs'],k=11)
 
@@ -279,11 +283,12 @@ class Runner:
                     if s['bad_windows'][j]>=2:candidates.append(j)
             if candidates:
                 j=candidates[0];s['rewarms']+=1;s['epoch']+=1;s['retained']=0
-                s['stage']='rewarm';s['factor']=j;s['adapt_done']=0;self.kernels[j]=None
+                s['stage']='rewarm';s['factor']=j;s['adapt_done']=0;self.retire_kernel(j)
                 self.emit('rewarm_trigger',factor=j,candidates=candidates,sweep=s['sweeps'],epoch=s['epoch'])
         elif s['stage']=='settle' and s['stage_sweeps']==self.recipe['settle']:
             if self.recipe.get('audit_stages',False):self.save_audit('after_settling')
-            s['stage']='final_adapt';s['factor']=0;s['adapt_done']=0;self.kernels=[None]*self.k
+            s['stage']='final_adapt';s['factor']=0;s['adapt_done']=0
+            for j in range(self.k):self.retire_kernel(j)
         elif s['stage']=='cooldown' and s['stage_sweeps']==self.recipe['cooldown']:
             s['stage']='production';s['stage_sweeps']=0
         if s['sweeps']%10==0:
