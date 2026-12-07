@@ -122,6 +122,7 @@ def test_structured_algebra_is_the_same_likelihood_without_phi():
     v0, g0 = tor.value_gradient(q); v1, g1 = ref.value_gradient(q)
     np.testing.assert_allclose(v1, v0, rtol=1e-12)
     np.testing.assert_allclose(g1, g0, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(ref.last_nugget_gradient, tor.last_nugget_gradient, rtol=1e-10, atol=1e-10)
     with pytest.raises(ValueError):
         VelocityFactorTarget(tor.g, genes=10, types=2, engine='torus', torus_algebra='nufft')
 

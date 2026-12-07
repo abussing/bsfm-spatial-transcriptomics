@@ -326,6 +326,25 @@ still form $\Phi$ (once per sweep per factor, not per leapfrog).
 
 ## Feature-space Gibbs sweep (`bsfm.velocity.feature`)
 
+For a matched device benchmark use `python -m bsfm.velocity.validate_structured`.
+Supply the admitted basis, location NPZ, frozen recipe, and saved numerical probe
+states (`q`, `logn`, `u`, `ct`, `penalty`); specify the loading dimensions with
+`--genes` and `--types`. It alternates both algebras at identical states, reports
+compilation separately, materializes every value/gradient before stopping the
+timer, and checks the nugget gradient as well. Additional cell counts are
+deterministic computational inputs in the same bounding box, not new recovery
+experiments. Equality uses absolute and relative tolerances of `1e-10` and also
+reports the stricter absolute-only result. Selected directional finite differences
+provide an independent gradient check. Torus truncation diagnostics are separate
+from equality of the two algebras; algebra parity does not certify the kernel.
+
+`tests/velocity_structured_gpu_check.py --out OUT` performs a small structured GPU
+Gibbs run and a real SIGTERM/resume comparison on private checkpoints. Its shortened
+adaptation tests execution and reproducibility only. Start the entire process with
+`--xla_gpu_deterministic_ops=true` in `XLA_FLAGS`. It refuses to certify a resume
+whose scientific state, adaptation state, or RNG state differs. This check neither
+changes existing frozen jobs nor promotes a numerical path to the default.
+
 `VelocityRunner` evaluates the NUTS target in feature space with the torus engine, but
 its paint draws, joint paint, orbit moves and saved kernels use the harmonic runner's
 dense $n \times n$ covariance. `VelocityFeatureRunner` replaces those four pieces with
