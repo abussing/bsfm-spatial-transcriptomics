@@ -17,6 +17,8 @@ import numpy as np
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--loading-prior', choices=['original', 'nugget_anchored'], default='original')
+    p.add_argument('--orbits', action='store_true')
     a=p.parse_args(); a.out.mkdir(parents=True,exist_ok=False)
     if '--xla_gpu_deterministic_ops=true' not in os.environ.get('XLA_FLAGS',''):
         raise ValueError('Start the entire validation process with deterministic GPU operations')
@@ -29,8 +31,11 @@ def main():
     root=a.out/'input'; basis=a.out/'basis'
     prepare(root,rule,nside=16)
     build(np.load(root/'data.npz')['slocs'],basis,k=16)
-    r=recipe(basis,orbit_updates=False,draws=20,numerical_backend={'platform':'gpu'})
-    r['method_selection']['experimental_components'].remove('loading_paint_orbits')
+    r=recipe(basis,loading_prior=a.loading_prior,orbit_updates=a.orbits,draws=20,numerical_backend={'platform':'gpu'})
+    if not a.orbits:
+        r['method_selection']['experimental_components'].remove('loading_paint_orbits')
+    if a.loading_prior == 'nugget_anchored':
+        r['method_selection']['experimental_components'].append('nugget_anchored_prior')
     r['method_selection']['purpose']='Structured GPU plumbing and bit-identical signal/resume check; not mixing evidence'
     assert r['velocity']['torus_algebra']=='structured'
     recipe_path=a.out/'recipe.json'; recipe_path.write_text(json.dumps(r,indent=2)+'\n')

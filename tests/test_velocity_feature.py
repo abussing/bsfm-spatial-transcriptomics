@@ -144,7 +144,7 @@ def recipe(basis, **extra):
     comps = ['feature_device_backend', 'harmonic_runner_schedule', 'loading_paint_orbits', 'torus_features',
              'variance_nugget_split', 'velocity_warp']
     r = dict(provisional=4, settle=2, adaptation=4, draws=4, depth=3, window=25, cooldown=2, maximum_sweeps=30,
-             orbit_updates=True, velocity=v, numerical_backend=dict(platform='cpu'),
+             loading_prior='original', orbit_updates=True, velocity=v, numerical_backend=dict(platform='cpu'),
              method_selection=dict(schema_version=1, intent='experiment', baseline_reference='VelocityRunner torus',
                                    purpose='unit test', experimental_components=comps))
     r.update(extra)
@@ -158,7 +158,8 @@ def run(root, out, r, steps):
     return pickle.loads((out / 'checkpoint.pkl').read_bytes())
 
 
-def test_runner_reaches_production_and_resumes_exactly_without_dense_matrices(prepared, tmp_path, monkeypatch):
+@pytest.mark.parametrize('loading_prior', ['original', 'nugget_anchored'])
+def test_runner_reaches_production_and_resumes_exactly_without_dense_matrices(prepared, tmp_path, monkeypatch, loading_prior):
     root, basis = prepared
 
     def refuse(*args, **kwargs):
@@ -167,7 +168,9 @@ def test_runner_reaches_production_and_resumes_exactly_without_dense_matrices(pr
     for name in ('geometry', 'covariance'):
         monkeypatch.setattr(VelocityFactorTarget, name, refuse)
     monkeypatch.setattr(hr, 'draw_single_eta', refuse); monkeypatch.setattr(hr, 'draw_joint_eta', refuse)
-    r = recipe(basis)
+    r = recipe(basis, loading_prior=loading_prior)
+    if loading_prior == 'nugget_anchored':
+        r['method_selection']['experimental_components'].append('nugget_anchored_prior')
     a = run(root, tmp_path / 'a', r, 36)
     run(root, tmp_path / 'b', r, 17); b = run(root, tmp_path / 'b', r, 19)
     for key in STATE:
@@ -177,6 +180,7 @@ def test_runner_reaches_production_and_resumes_exactly_without_dense_matrices(pr
     events = [json.loads(line) for line in (tmp_path / 'a' / 'events.jsonl').open()]
     names = {e['event'] for e in events}
     assert {'numerical_backend', 'joint_eta_solve', 'orbit_update', 'torus_features', 'velocity_geometry'} <= names
+    assert next(e for e in events if e['event'] == 'velocity_prior')['loading_prior'] == loading_prior
     backend = next(e for e in events if e['event'] == 'numerical_backend')
     assert backend['platform'] == 'cpu' and backend['dense_cell_matrix_constructed'] is False
     solves = [e for e in events if e['event'] == 'joint_eta_solve']

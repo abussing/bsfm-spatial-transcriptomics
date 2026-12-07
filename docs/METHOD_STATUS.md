@@ -112,6 +112,14 @@ fixed smoothing requires `fixed_smoothing_diagnostic`. Flat controls omit
 The error lists missing and unused components. There is no blanket
 `allow_experimental` override, and a run cannot label these choices established.
 
+Velocity recipes must explicitly set `loading_prior` to `original` or
+`nugget_anchored`. The latter reuses the harmonic A hierarchy in conjugate,
+shrinkage and orbit blocks and in the factor conditional; it is not implied by
+enabling orbits. Admission verifies that the declared prior and actual target
+agree. Existing frozen velocity recipes use their original source commit.
+The port's density/gradient and resume tests establish implementation consistency,
+not a recovery or mixing advantage; neither A nor orbits is promoted by this change.
+
 Preflight the **resolved recipe**, with its actual model/arm/backend, before
 freezing and submitting it:
 

@@ -54,7 +54,7 @@
     "nugget_anchored_prior": {
       "status": "experimental",
       "scope": "Alternative A hierarchy on sqrt((1-zeta)/0.5)*B, including changed normalization and all affected conditionals. A statistical model change.",
-      "correctness": "docs/harmonic-factor.md and tests/test_harmonic_alternative_geometry.py; full-prior implementation on the integration branch.",
+      "correctness": "docs/harmonic-factor.md and tests/test_harmonic_alternative_geometry.py; velocity port checked against the same density, both scale derivatives, runner scales and orbit energies in tests/test_velocity_loading_prior.py; both priors exercise feature production/resume tests.",
       "benefit": "Recovery comparisons exist, with unresolved covariance mixing. Not the historical prior or a universally promoted replacement."
     },
     "feature_device_backend": {

@@ -27,7 +27,7 @@ def block(basis, engine='dense', flow='grid'):
 def recipe(basis, engine='dense', flow='grid', **extra):
     comps = ['harmonic_runner_schedule', 'variance_nugget_split', 'velocity_warp'] + (['torus_features'] if engine == 'torus' else [])
     r = dict(provisional=4, settle=2, adaptation=4, draws=4, depth=3, window=25, cooldown=2, maximum_sweeps=30,
-             velocity=block(basis, engine, flow),
+             loading_prior='original', velocity=block(basis, engine, flow),
              method_selection=dict(schema_version=1, intent='experiment', baseline_reference='harmonic runner',
                                    purpose='unit test', experimental_components=comps))
     r.update(extra)

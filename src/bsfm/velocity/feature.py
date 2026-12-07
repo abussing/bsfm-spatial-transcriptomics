@@ -163,7 +163,7 @@ class VelocityFeatureRunner(VelocityRunner):
         v = self.velocity
         return VelocityFeatureTarget(self.vgeometry, self.g, self.c, rho_prior=self.rho_prior,
                                      engine='torus', quad_sd=v['quad_sd'], platform=self.platform,
-                                     torus_algebra=v['torus_algebra'])
+                                     torus_algebra=v['torus_algebra'], loading_prior=self.loading_prior)
 
     def refresh_eta(self, j):
         s = self.state

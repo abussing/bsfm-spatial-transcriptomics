@@ -378,14 +378,36 @@ python -m bsfm.velocity.prepare_basis --root ROOT --out ROOT_BASIS --k 40 --m 3
 python -m bsfm.velocity.run --root ROOT --out OUT --rule RULE --seed 171 --recipe RECIPE.json
 ```
 
-The recipe is the harmonic recipe plus a `velocity` block, with every key required:
+The recipe requires an explicit top-level loading-prior choice as well as a
+`velocity` block. New recipes must not inherit a prior implicitly:
 
 ```json
+"loading_prior": "original",
 "velocity": {"basis": "ROOT_BASIS", "engine": "dense",
              "rho_prior": {"type": "pc", "floor": -3, "floor_probability": 0.01},
              "quad_sd": 0.25, "steps": 4, "interweave": true,
              "flow": "grid", "grid_spacing": 0.0333, "grid_margin": 1.5}
 ```
+
+Use `"loading_prior": "nugget_anchored"` for prior A, with the existing fixed
+calibration `c0 = 0.5`. This applies the Gaussian hierarchy to
+`A = sqrt((1-zeta)/c0) B`, where `B = alpha Lambda`. The implementation reuses
+`harmonic.full_prior` for all conjugate loading/local/global shrinkage scales and
+the orbit loading precision. The velocity conditional uses
+`d/2 (log v_n - log c0) - v_n P/(2 c0)` in place of
+`d log alpha - alpha^2 P/2`; its nugget derivative includes both the normalization
+and quadratic. The velocity, smoothing, zeta, and log-alpha priors do not change.
+Original alpha/PX preserves B, the normalized paint, and zeta and is unchanged.
+
+Prior A additionally requires `nugget_anchored_prior` in the method declaration.
+Orbit moves remain an independent `orbit_updates` choice and require their own
+`loading_paint_orbits` declaration. Neither choice is promoted by this port.
+The prior is part of checkpoint identity: changing it starts a new experiment,
+not a continuation. Frozen older recipes reproduce with their original commit;
+they must not be edited in place. `test_velocity_loading_prior.py` compares the
+loading density and both scale derivatives against harmonic `AlternativeTarget`,
+checks runner and orbit energies, and checks rejection of a changed-prior resume.
+Feature integration tests exercise both priors through production and exact resume.
 
 For `"flow": "mesh"` replace the grid keys with `"mesh_n"`; `"flow": "cells"` takes no
 extra keys. Keys belonging to another mode are refused.

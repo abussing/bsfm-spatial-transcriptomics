@@ -11,6 +11,8 @@ import bsfm
 
 def declared(model='harmonic', alternative=False, extra=(), orbit=False):
     recipe = {'orbit_updates': orbit}
+    if model == 'velocity':
+        recipe['loading_prior'] = 'nugget_anchored' if alternative else 'original'
     cat, _ = registry()
     selected = harmonic_components(model, recipe, alternative=alternative, extra=extra)
     recipe['method_selection'] = dict(schema_version=1, intent='experiment',
@@ -70,7 +72,20 @@ class MethodStatusTests(unittest.TestCase):
         self.assertIn('velocity_warp', receipt['components'])
         self.assertNotIn('harmonic_warp', receipt['components'])
         with self.assertRaisesRegex(ValueError, 'velocity_warp'):
-            validate_harmonic_recipe(declared(model='harmonic'), 'velocity')
+            validate_harmonic_recipe(dict(declared(model='harmonic'), loading_prior='original'), 'velocity')
+
+    def test_velocity_loading_prior_is_required_and_matches_implementation(self):
+        recipe = declared(model='velocity', alternative=True)
+        receipt = validate_harmonic_recipe(recipe, 'velocity', alternative=True)
+        self.assertIn('nugget_anchored_prior', receipt['components'])
+        self.assertNotIn('physical_loading_prior', receipt['components'])
+        for choice in (None, 'A', 'original', False):
+            bad = dict(recipe, loading_prior=choice)
+            with self.assertRaisesRegex(ValueError, 'loading_prior'):
+                validate_harmonic_recipe(bad, 'velocity', alternative=True)
+        del recipe['loading_prior']
+        with self.assertRaisesRegex(ValueError, 'loading_prior'):
+            validate_harmonic_recipe(recipe, 'velocity', alternative=True)
 
     def test_torus_engine_requires_separate_declaration(self):
         with self.assertRaisesRegex(ValueError, 'torus_features'):

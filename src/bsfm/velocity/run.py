@@ -37,6 +37,8 @@ from pathlib import Path
 import numpy as np
 from ..harmonic import run as harmonic_run
 from ..harmonic.run import Runner
+from ..harmonic.full_prior import native_prior_scale, physical_precision_multiplier, C0
+from ..method_status import velocity_loading_prior
 from ..harmonic.backend import Kernel
 from .geometry import ThinPlateBasis, VelocityGeometry, SCALE
 from .target import VelocityFactorTarget, WIDTHS, TORUS_ALGEBRAS
@@ -84,6 +86,8 @@ class VelocityRunner(Runner):
     def __init__(self, root, out, rule, seed, recipe, initial=None):
         if initial is not None:
             raise ValueError('Imported harmonic initial states do not apply to the velocity model')
+        self.loading_prior = velocity_loading_prior(recipe)
+        self.alternative = self.loading_prior == 'nugget_anchored'
         self.velocity = velocity_settings(recipe)
         super().__init__(root, out, rule, 'velocity', seed, recipe, None)
 
@@ -105,6 +109,14 @@ class VelocityRunner(Runner):
         super().retire_kernel(j)
 
     # ---- model hooks --------------------------------------------------------------------
+    def loading_prior_scale(self):
+        s = self.state
+        return native_prior_scale(s['alpha'], s['logn'], self.alternative)
+
+    def orbit_prior_tau(self):
+        s = self.state
+        return s['tau'] * physical_precision_multiplier(s['q'], s['logn'], self.alternative)
+
     def build_targets(self, rule, model):
         v = self.velocity
         directory = Path(v['basis'])
@@ -125,7 +137,7 @@ class VelocityRunner(Runner):
         v = self.velocity
         return VelocityFactorTarget(self.vgeometry, self.g, self.c, rho_prior=self.rho_prior,
                                     engine=v['engine'], quad_sd=v['quad_sd'],
-                                    torus_algebra=v.get('torus_algebra', 'features'))
+                                    torus_algebra=v.get('torus_algebra', 'features'), loading_prior=self.loading_prior)
 
     def identity_inputs(self):
         directory = Path(self.velocity['basis'])
@@ -200,7 +212,8 @@ class VelocityRunner(Runner):
         pen = np.mean(np.sum(B[:, :b.n_penalized] ** 2 / (lam * b.penalty), axis=1))
         quad = np.mean(np.sum(B[:, b.n_penalized:] ** 2, axis=1)) * v['quad_sd'] ** 2
         extent = float(np.max(np.ptp(self.data['slocs'], axis=0)))
-        return dict(rho_prior=self.rho_prior.describe(), tissue_extent=extent,
+        return dict(loading_prior=self.loading_prior, loading_prior_c0=C0 if self.alternative else None,
+                    rho_prior=self.rho_prior.describe(), tissue_extent=extent,
                     penalized_rms_speed_per_component=float(np.sqrt(pen)),
                     quadratic_rms_speed_per_component=float(np.sqrt(quad)),
                     coefficients_per_component=b.q, penalized=b.n_penalized, quadratic=b.n_quadratic)

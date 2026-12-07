@@ -1,7 +1,8 @@
 """Collapsed BSFM factor conditional with the velocity-field warp (experimental).
 
-Same collapsed structure and the same loading/PX, Beta(2,2) zeta and log-alpha prior terms
-as bsfm.harmonic.target.FactorTarget; only the geometry and its prior differ.
+Same collapsed structure, PX, Beta(2,2) zeta and log-alpha prior as the harmonic
+targets. Loading prior is explicitly original O or nugget-anchored A; the
+velocity geometry and its prior are independent of that choice.
 
 NUTS position q = [log spatial variance s, rho = log lambda, 3 bounded affine coordinates,
                    u (2*q non-centered velocity coefficients)].
@@ -19,6 +20,8 @@ from scipy.linalg.lapack import dpotri
 from scipy.special import expit
 from scipy.spatial.distance import cdist
 from ..sampler.contracts import MU_LOG_ALPHA, VAR_LOG_ALPHA
+from ..harmonic.alternative_geometry import AlternativeTarget
+from ..method_status import velocity_loading_prior
 from .geometry import SCALE
 from . import torus as _torus
 from .rho_prior import default_rho_prior
@@ -59,10 +62,12 @@ def cholesky_inverse(lower):
 TORUS_ALGEBRAS = ('features', 'structured')
 
 class VelocityFactorTarget:
-    def __init__(self, geometry, genes, types, rho_prior=None, engine='dense', quad_sd=QUAD_SD, torus_algebra='features'):
+    def __init__(self, geometry, genes, types, rho_prior=None, engine='dense', quad_sd=QUAD_SD, torus_algebra='features',
+                 loading_prior='original'):
         self.g = geometry
         self.q_coef = geometry.q
         self.loading_dimension = genes * types
+        self.loading_prior = velocity_loading_prior({'loading_prior': loading_prior})
         self.rho_prior = default_rho_prior() if rho_prior is None else rho_prior
         if engine not in ('dense', 'torus'):
             raise ValueError(f'Unknown likelihood engine {engine!r}')
@@ -183,14 +188,25 @@ class VelocityFactorTarget:
         loga = .5 * np.logaddexp(s, n)
         zeta = expit(s - n)
         a2 = np.exp(2 * loga)
-        value = (self.loading_dimension * loga - .5 * a2 * self.penalty
-                 - .5 * (loga - MU_LOG_ALPHA) ** 2 / VAR_LOG_ALPHA
-                 - 2 * np.logaddexp(0., n - s) - 2 * np.logaddexp(0., s - n) - np.log(2.))
-        ga = self.loading_dimension - a2 * self.penalty - (loga - MU_LOG_ALPHA) / VAR_LOG_ALPHA
+        if self.loading_prior == 'nugget_anchored':
+            # Same loading density as AlternativeTarget. Evaluate directly rather
+            # than subtracting large original-prior terms near zeta = 1.
+            c0 = AlternativeTarget.c0
+            value = (.5 * self.loading_dimension * (n - np.log(c0)) - .5 * np.exp(n) / c0 * self.penalty
+                     - .5 * (loga - MU_LOG_ALPHA) ** 2 / VAR_LOG_ALPHA
+                     - 2 * np.logaddexp(0., n - s) - 2 * np.logaddexp(0., s - n) - np.log(2.))
+            ga = -(loga - MU_LOG_ALPHA) / VAR_LOG_ALPHA
+            loading_gn = .5 * self.loading_dimension - .5 * np.exp(n) / c0 * self.penalty
+        else:
+            value = (self.loading_dimension * loga - .5 * a2 * self.penalty
+                     - .5 * (loga - MU_LOG_ALPHA) ** 2 / VAR_LOG_ALPHA
+                     - 2 * np.logaddexp(0., n - s) - 2 * np.logaddexp(0., s - n) - np.log(2.))
+            ga = self.loading_dimension - a2 * self.penalty - (loga - MU_LOG_ALPHA) / VAR_LOG_ALPHA
+            loading_gn = 0.
         gb = 2. - 4 * zeta
         g = np.zeros_like(q, dtype=float)
         g[0] = .5 * zeta * ga + gb
-        gn = .5 * (1 - zeta) * ga - gb
+        gn = loading_gn + .5 * (1 - zeta) * ga - gb
         rho, u = q[1], q[5:]
         value += -.5 * u @ u + self.rho_prior.logpdf(rho)
         g[5:] = -u

@@ -15,10 +15,20 @@ def registry():
     return value, hashlib.sha256(raw).hexdigest()
 
 
+def velocity_loading_prior(recipe):
+    """New velocity recipes must name their loading prior; never infer it."""
+    choice = recipe.get('loading_prior')
+    if choice not in ('original', 'nugget_anchored'):
+        raise ValueError('Velocity recipe requires loading_prior: original or nugget_anchored')
+    return choice
+
+
 def harmonic_components(model, recipe, *, alternative=False, extra=()):
     """Derive choices from executed implementation/flags, not claimed status."""
     if model not in ('flat', 'harmonic', 'velocity'):
         raise ValueError('Unknown spatial model: ' + str(model))
+    if model == 'velocity' and alternative != (velocity_loading_prior(recipe) == 'nugget_anchored'):
+        raise ValueError('Velocity loading_prior disagrees with the implemented prior arm')
     if type(recipe.get('orbit_updates', False)) is not bool:
         raise ValueError('orbit_updates must be a JSON boolean')
     selected = ['canonical_conjugate_blocks', 'px_alpha_refresh',
@@ -86,7 +96,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--recipe', help='Preflight a resolved external harmonic recipe JSON')
     parser.add_argument('--model', choices=['flat', 'harmonic', 'velocity'], default='harmonic')
-    parser.add_argument('--arm', choices=['O', 'A'], default='O')
+    parser.add_argument('--arm', choices=['O', 'A'])
     parser.add_argument('--feature-backend', action='store_true')
     parser.add_argument('--fixed-smoothing', action='store_true')
     parser.add_argument('--torus', action='store_true', help='velocity model with the torus feature engine')
@@ -100,7 +110,9 @@ def main():
     if args.feature_backend: extra.append('feature_device_backend')
     if args.fixed_smoothing: extra.append('fixed_smoothing_diagnostic')
     if args.torus: extra.append('torus_features')
-    print(json.dumps(validate_harmonic_recipe(recipe, args.model, alternative=args.arm == 'A', extra=extra), indent=2))
+    alternative = (velocity_loading_prior(recipe) == 'nugget_anchored'
+                   if args.model == 'velocity' and args.arm is None else args.arm == 'A')
+    print(json.dumps(validate_harmonic_recipe(recipe, args.model, alternative=alternative, extra=extra), indent=2))
 
 
 if __name__ == '__main__':
